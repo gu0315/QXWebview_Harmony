@@ -1,154 +1,93 @@
-# chery_harmony —— QX Hybrid 鸿蒙原生 SDK
+# chery_harmony
 
-Android `qx_hybrid`(`com.energy.sdk:qx-hybrid`)的**纯血鸿蒙(HarmonyOS NEXT / 5)** 原生实现,用 ArkTS 编写,打包为 **HAR**,通过 **OHPM** 私有源分发给集成方。
 
-> 为什么需要它:纯血鸿蒙去掉了 Android 运行环境,`.aar` / APK 无法运行。要在纯血鸿蒙上提供同样的混合开发能力,必须有一套鸿蒙原生 SDK。非纯血(HarmonyOS 4 及以下)仍可直接用原 `.aar`。
 
-## 核心设计:桥协议逐字节对齐,H5 零改动
+## Getting started
 
-本 SDK 与 Android 端保持**完全相同的 JS 桥协议**,因此同一份 H5(`fr-home-charge-h5`)无需任何改动即可运行:
+To make it easy for you to get started with GitLab, here's a list of recommended next steps.
 
-| 约定 | 值(Android / 鸿蒙一致) |
-|---|---|
-| 注入对象名 | `window.XWebView` |
-| JS 调原生 | `XWebView._callNative(JSON.stringify({plugin, action, params, callbackId}))` |
-| 原生回 JS | `window.JDBridge._handleResponseFromNative({status, callbackId, data, msg, complete})` |
-| 状态码 | `0` 成功 / `-1` 失败 / `1` 异常 / `-2` 未找到 |
-| 事件派发 | `window.dispatchEvent(new CustomEvent(name, {detail}))` |
+Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
 
-详见 [`BRIDGE_PROTOCOL.md`](./BRIDGE_PROTOCOL.md)。
+## Add your files
 
-## 目录结构
+- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
+- [ ] [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
 
 ```
-chery_harmony/
-├── qx_hybrid/                 ← 对外发布的 HAR(SDK 本体)
-│   ├── Index.ets              ← 对外 API 入口
-│   └── src/main/ets/
-│       ├── bridge/            ← 桥核心(与 Android JDBridge 对应)
-│       │   ├── BridgeConstant.ets   注入名/状态码/JS 模板
-│       │   ├── BridgeTypes.ets      Request/Response/Callback/Host
-│       │   ├── BridgePlugin.ets     插件接口 + 基类
-│       │   ├── HostDelegate.ets     宿主页面代理(返回/关闭/导航栏)
-│       │   └── JDBridge.ets         分发器 + 注入 + 回调
-│       ├── plugins/
-│       │   ├── QXBasePlugin.ets     18 个基础 action
-│       │   ├── QXBlePlugin.ets      15 个蓝牙 action
-│       │   ├── QXLifecyclePlugin.ets 生命周期订阅
-│       │   └── SystemInfoPlugin.ets  设备信息
-│       ├── components/QXWebView.ets  Web 容器组件
-│       └── utils/                    GCJ02 转换 / 存储 / BLE 编解码
-└── entry/                     ← 演示 App(在模拟器里验证桥)
+cd existing_repo
+git remote add origin http://paas-gitlab.mychery.com/20238591/chery_harmony.git
+git branch -M master
+git push -uf origin master
 ```
 
-## 在 DevEco Studio 中打开
+## Integrate with your tools
 
-1. 安装 **DevEco Studio**(HarmonyOS 5 / API 12+),登录华为账号。
-2. `File > Open` 选择 `chery_harmony` 目录。
-3. 首次打开会提示补全工程资源:
-   - `entry` 演示模块的图标等 **media 资源**由 DevEco 新建工程模板生成(`app_icon` / `startIcon` / `layered_image`)。若缺失,新建一个空模板工程把 `AppScope/resources` 与 `entry/src/main/resources/base/media` 拷过来即可。**HAR 本体(`qx_hybrid`)不依赖这些图标。**
-4. `Sync` 让 hvigor 拉取依赖。
+- [ ] [Set up project integrations](http://paas-gitlab.mychery.com/20238591/chery_harmony/-/settings/integrations)
 
-## 构建与发布 HAR
+## Collaborate with your team
 
-```bash
-# 构建 HAR 产物
-hvigorw assembleHar
+- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
+- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
+- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
+- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
+- [ ] [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
 
-# 产物:qx_hybrid/build/default/outputs/default/qx-hybrid.har
-# 发布到 OHPM 私有源(先 ohpm config 配好私有 registry 与登录)
-ohpm publish qx_hybrid/build/default/outputs/default/qx-hybrid.har
-```
+## Test and Deploy
 
-> **完整的打包 / 分发 / 集成流程**(HAR vs OHPM、私有源搭建、对方如何引入、权限不自动合并的坑)见
-> [`PUBLISH_AND_INTEGRATE.md`](./PUBLISH_AND_INTEGRATE.md)。一句话:鸿蒙的 aar/pod 就是 **HAR**,私服就是 **OHPM 私有 Registry**。
+Use the built-in continuous integration in GitLab.
 
-## 集成方如何使用
+- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
+- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
+- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
+- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
+- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
 
-在集成方工程 `oh-package.json5`:
+***
 
-```json5
-"dependencies": {
-  "qx-hybrid": "^0.1.10"   // 来自你的 OHPM 私有源
-}
-```
+# Editing this README
 
-> 若用到 `openMap` 唤起第三方地图,集成方需在自己入口模块的 `module.json5` 声明 `querySchemes: ["geo","petalmaps","amapuri","androidamap","baidumap","qqmap"]`(鸿蒙版高德是 `amapuri`,花瓣用 `geo:` 唤起、`petalmaps` 探测,参考 `entry` 模块)。
+When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
 
-### 接入方式一:零承载页(命名路由,**推荐**)
+## Suggestions for a good README
 
-承载页由 SDK 提供(`QXWebPage`),生命周期与系统返回键全在 SDK 内处理,宿主**不用写承载页、不用写 `onBackPress`**。只需两步:
+Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
 
-```typescript
-// ① App 启动时(如 EntryAbility.onCreate)登记一次业务能力
-import { QXWebRegistry } from 'qx-hybrid';
+## Name
+Choose a self-explaining name for your project.
 
-QXWebRegistry.configure({
-  // 每次进页面时取当前登录态,拼 getUserInfo / getToken / openPage 的返回
-  hostBridgeDelegateProvider: () => new MyHostBridgeDelegate()
-  // scanHandler / immersive / statusBarContentColor 可选
-});
-```
+## Description
+Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
 
-```typescript
-// ② 任意位置打开 H5:直接命名路由,无需在 main_pages.json 登记
-import { router } from '@kit.ArkUI';
-import { QX_WEB_PAGE_ROUTE_NAME } from 'qx-hybrid';   // = 'QXWebPage'
+## Badges
+On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
 
-router.pushNamedRoute({ name: QX_WEB_PAGE_ROUTE_NAME, params: { url: 'https://your-h5/index.html' } });
-```
+## Visuals
+Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
 
-> ⚠️ 系统返回键要「H5 逐级后退」而非退整个 WebView —— 用本方式**天然生效**,这也是修复「别的宿主系统返回键退整个 web」的推荐路径。
+## Installation
+Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
 
-### 接入方式二:嵌入式(自写承载页)
+## Usage
+Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
 
-需要把 H5 塞进宿主自己的页面 / tab / 布局时用。**注意 ArkUI 的 `onBackPress()`/`onPageShow()`/`onPageHide()` 只在 `@Entry` 上触发**,承载页必须逐一转调,否则:漏 `onPageShow` → H5 收不到生命周期;漏 `onBackPress` → 系统返回键一次性退整个 WebView。
+## Support
+Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
 
-```typescript
-import { QXWebView, QXWebViewController, QXHostDelegate } from 'qx-hybrid';
+## Roadmap
+If you have ideas for releases in the future, it is a good idea to list them in the README.
 
-@Entry
-@Component
-struct ChargePage {
-  private webController: QXWebViewController = new QXWebViewController();
+## Contributing
+State if you are open to contributions and what your requirements are for accepting them.
 
-  onPageShow(): void { this.webController.onPageShow(); }
-  onPageHide(): void { this.webController.onPageHide(); }
-  // 不加这行,系统返回键会一次性关掉整个 WebView,而非 H5 逐级后退。
-  onBackPress(): boolean { return this.webController.onBackPress(); }
+For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
 
-  build() {
-    QXWebView({
-      url: 'https://your-h5/index.html',
-      delegate: myDelegate,
-      webController: this.webController
-    })
-  }
-}
-```
+You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
 
-## action 实现状态
+## Authors and acknowledgment
+Show your appreciation to those who have contributed to the project.
 
-| 插件 | action | 状态 | 备注 |
-|---|---|---|---|
-| QXBasePlugin | getDeviceInfo / setStorage / getStorage / removeStorage / clearStorage / setWebCacheToken / notifyFirstRender | ✅ 模拟器可跑 | preferences / deviceInfo |
-| QXBasePlugin | location | ✅ 模拟器可跑 | geoLocationManager + WGS84→GCJ02 |
-| QXBasePlugin | goBack / closeWebView / closeWithResult / openWebView / setNavigationBarStyle | ✅ | 转宿主 delegate,集成方实现 UI |
-| QXBasePlugin | openUrl / openSetting | ✅ | startAbility;openSetting 的系统页 bundleName 需真机核对 |
-| QXBasePlugin | scanQRCode | ✅ 已实现(真机) | Scan Kit `startScanForResult`;可用 scanHandler 覆盖 |
-| QXBasePlugin | chooseImage | ✅ 已实现(真机) | PhotoViewPicker;可用 chooseImageHandler 覆盖 |
-| QXBasePlugin | downloadAndOpenFile | ✅ 已实现(真机) | NetworkKit 下载 + startAbility 打开 |
-| QXBasePlugin | openMap | ✅ 已实现 | 不传 `app` 弹「选择地图导航」面板(对齐 Android showMapSelectSheet),传 `app` 则直接唤起;未装则走网页版;需集成方声明 querySchemes。候选为高德/百度/腾讯,面板是自绘 ActionSheet(openCustomDialog)。**scheme 以真机 `bm dump` 为准,勿照抄 Android**:鸿蒙版高德是 `amapuri`(Android 为 `androidamap`);百度是 `baidumap://map/...`,host 必须带上,否则 `canOpenLink` 判成没装;腾讯鸿蒙版包名是 `com.tencent.mapohos`,必须用 `qqmap://map/routeplan`(Android 的 `map/marker` 在鸿蒙版没有对应路由,会显示「网络异常」);华为花瓣只认标准 `geo:`,且停在 POI 卡片需再点「路线」。**唤起一律锁 `bundleName`**,否则 scheme 会被别的 App 接管 |
-| QXBlePlugin | 权限 / 适配器状态 / 扫描 | ✅ 已实现 | 真机验证 |
-| QXBlePlugin | 连接 / 服务 / 特征 / 写 / notify / MTU | ✅ 已实现(真机 + 充电桩验证) | 连接状态经 `onBLEConnectionStateChange` 事件广播。**GATT 写按 deviceId 串行化**:鸿蒙不排队并发写,上一次写未回 WriteComplete 时再写会返回 2900099,H5 会据此判链路失效并拆连接 |
-| QXHostBridgePlugin | openPage / 宿主自定义方法 | ✅ | 转 QXHostBridgeDelegate,回裸数据 |
-| QXLifecyclePlugin | subscribePageLifecycle / unsubscribePageLifecycle / getPageLifecycleState | ✅ | 事件走 callJS;承载页需转调 `QXWebViewController` |
-| SystemInfoPlugin | getSystemInfo / getDeviceInfo | ✅ | |
+## License
+For open source projects, say how it is licensed.
 
-> 所有 action 的入参名、返回结构、错误码均以 Android `qx_hybrid` 为准,详见 [BRIDGE_PROTOCOL.md](BRIDGE_PROTOCOL.md)。
-
-## 已知需真机验证的点
-
-- **BLE 全链路**:模拟器无蓝牙。连接/GATT 读写/notify 的 `writeType`、MTU、UUID 大小写等需在纯血真机 + 桩上校准;连接状态变化经 `onBLEConnectionStateChange` 事件回 H5。
-- **扫码 / 选图 / 下载打开文件**:已用 Scan Kit / PhotoViewPicker / NetworkKit 实现,依赖相机与相册,需真机运行验证。
-- **openSetting / openMap 的 Want**:系统设置页 `bundleName`、地图 scheme 以真机为准。
+## Project status
+If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
