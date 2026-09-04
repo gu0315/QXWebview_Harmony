@@ -1,0 +1,62 @@
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "/Users/guqianxiang/.ohos/config/default_chery_harmony_mOptyY0RNSKdo6IIqyn2WC4LLvt6te9F4Mir9OGuumM=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001B19A98516F102BDD47515907AE8F0A4581241BB118FD9D1700E17DAAE5F842B74780C0A44C3A6CE",
+          "profile": "/Users/guqianxiang/.ohos/config/default_chery_harmony_mOptyY0RNSKdo6IIqyn2WC4LLvt6te9F4Mir9OGuumM=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/guqianxiang/.ohos/config/default_chery_harmony_mOptyY0RNSKdo6IIqyn2WC4LLvt6te9F4Mir9OGuumM=.p12",
+          "storePassword": "0000001BD6683D1C5325B506219E3B8FC850302EBFA98599E9FB962988F49AB3D9788E950C24542383A3E6"
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "compatibleSdkVersion": "5.0.0(12)",
+        "runtimeOS": "HarmonyOS",
+        "targetSdkVersion": "5.0.0(12)"
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "qx_hybrid",
+      "srcPath": "./qx_hybrid",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}
