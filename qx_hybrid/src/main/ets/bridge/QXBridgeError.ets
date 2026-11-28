@@ -25,7 +25,9 @@ export enum QXBridgeErrorCode {
   /** 超时 */
   TIMEOUT = 1004,
   /** 功能未实现 / 不支持 */
-  UNSUPPORTED = 1005
+  UNSUPPORTED = 1005,
+  /** 页面未授权调用(可信域名限制,见 JDBridge.trustedHosts)。新增,不影响已有错误码 */
+  FORBIDDEN = 1006
 }
 
 /** 序列化到 H5 的错误报文。字段与 Android QXBridgeError.make 一致。 */

@@ -24,6 +24,16 @@ const DOMAIN: number = 0x00A0;
 /** 内置插件名,处理 H5 的 _jsInit / _respondFromJs 回执。与 Android 一致。 */
 const INTERNAL_PLUGIN: string = '_jdbridge';
 
+/** 页面未授权调用(新增错误码,与 QXBridgeErrorCode.FORBIDDEN 一致) */
+const ERROR_CODE_FORBIDDEN: number = 1006;
+
+/** 拒绝时下发的错误信封(与 QXBridgeError 格式一致)。ArkTS 不允许无类型对象字面量,声明成接口。 */
+interface ForbiddenBody {
+  code: number;
+  message: string;
+  success: boolean;
+}
+
 /** 原生 -> Web 请求报文(对应 Android Request)。 */
 interface RequestWire {
   plugin: string;
@@ -54,6 +64,19 @@ interface JsResponse {
 export class JDBridge {
   /** 与 Android 相同的注入名。 */
   static readonly JS_NAME: string = JS_NAME;
+
+  // ---- 全局配置(新增,默认值 = 原有行为,已接入宿主不设置则无任何变化) ----
+
+  /**
+   * 可信域名。默认空 = 不限制(原有行为)。
+   * 非空时:当前页面 host 不在列表内的桥接调用会被拒绝(错误码 1006);支持子域名
+   * (配 'cheryge.com' 可匹配 'a.cheryge.com',也可写 '*.cheryge.com'),本地 file:// / resource:// 页面始终放行;
+   * 内部 _jdbridge 通道(桥初始化、JS 回包)不受影响。javaScriptProxy 无法区分 frame,按主框架 URL 判断。
+   */
+  static trustedHosts: string[] = [];
+
+  /** 是否打印桥接调用日志(hilog,tag 同 MODULE_TAG,内容前缀 [QXBridge])。默认 false(原有行为)。 */
+  static bridgeLogEnabled: boolean = false;
 
   private host: BridgeHost;
   private plugins: Map<string, IBridgePlugin> = new Map();
@@ -108,6 +131,19 @@ export class JDBridge {
     }
     const callbackId: string | undefined = req.callbackId;
     const action: string | undefined = req.action;
+
+    // 新增:可信域名检查 + 调用日志(默认配置下放行、不打日志,原有流程不变)
+    const rejectReason: string | null = this.checkCallAllowed(req.plugin);
+    if (JDBridge.bridgeLogEnabled && req.plugin !== INTERNAL_PLUGIN) {
+      hilog.info(DOMAIN, MODULE_TAG, '[QXBridge] %{public}s.%{public}s%{public}s',
+        req.plugin ?? '', action ?? '', rejectReason ? ` 拒绝: ${rejectReason}` : '');
+    }
+    if (rejectReason !== null) {
+      const body: ForbiddenBody = { code: ERROR_CODE_FORBIDDEN, message: rejectReason, success: false };
+      this.respond(callbackId, STATUS_ERROR, null, JSON.stringify(body));
+      return;
+    }
+
     const plugin: IBridgePlugin | undefined = this.getPlugin(req.plugin);
 
     if (!plugin) {
@@ -127,6 +163,38 @@ export class JDBridge {
       this.respond(callbackId, STATUS_EXCEPTION, null, `${MSG_EXCEPTION}, e: ${e.message}`);
       hilog.error(DOMAIN, MODULE_TAG, 'callNative 执行异常: %{public}s', JSON.stringify(err));
     }
+  }
+
+  /** 拒绝原因;null = 放行。默认配置(无可信域名)恒为 null。 */
+  private checkCallAllowed(pluginName: string | undefined): string | null {
+    if (pluginName === INTERNAL_PLUGIN || JDBridge.trustedHosts.length === 0) {
+      return null;
+    }
+    let url: string = '';
+    try {
+      url = this.host.getController().getUrl() ?? '';
+    } catch (e) {
+      url = '';
+    }
+    const lowerUrl: string = url.toLowerCase();
+    if (lowerUrl.startsWith('file://') || lowerUrl.startsWith('resource://')) {
+      return null;
+    }
+    const host: string = JDBridge.hostOf(lowerUrl);
+    const trusted: boolean = host.length > 0 && JDBridge.trustedHosts.some((raw: string) => {
+      let entry: string = raw.trim().toLowerCase();
+      if (entry.startsWith('*.')) {
+        entry = entry.substring(2);
+      }
+      return entry.length > 0 && (host === entry || host.endsWith(`.${entry}`));
+    });
+    return trusted ? null : `页面 ${host.length > 0 ? host : '(unknown)'} 不在可信域名内`;
+  }
+
+  /** 取 URL 的 host(不依赖 URL 类,避免各 API 版本差异) */
+  private static hostOf(url: string): string {
+    const match: RegExpMatchArray | null = url.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#:]+)/);
+    return match ? match[1] : '';
   }
 
   /** 原生 -> JS 响应。对应 Android respondToWeb。由 PluginCallback 回调。 */

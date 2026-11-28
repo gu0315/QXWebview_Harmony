@@ -31,6 +31,57 @@ import { webview } from '@kit.ArkWeb';
 import { ScanHelper } from '../utils/ScanHelper';
 import { MediaHelper } from '../utils/MediaHelper';
 import { MapHelper, MapApp, MapTarget } from '../utils/MapHelper';
+// 新增 action 用到的依赖
+import { bundleManager } from '@kit.AbilityKit';
+import { SafeAreaHolder } from '../utils/SafeAreaHolder';
+import { HAR_VERSION } from '../../../../BuildProfile';
+
+// ============ 新增:SDK 信息 / 安全区 / 安装检测 ============
+
+/**
+ * 能力级别:H5 用来判断可用的新能力。1 = getSDKInfo / getSafeAreaInsets / canOpenUrl / closeWebView(三端一致)。
+ * 旧版 SDK 没有 getSDKInfo,调用返回 action not found,H5 据此视为 apiLevel 0。
+ */
+const QX_API_LEVEL: number = 1;
+
+/** 各插件支持的 action(与各插件 execute 的分支保持同步) */
+const QX_SUPPORTED_ACTIONS: Record<string, string[]> = {
+  'QXBasePlugin': [
+    'scanQRCode', 'goBack', 'closeWebView', 'getDeviceInfo', 'location', 'downloadAndOpenFile', 'openMap',
+    'setNavigationBarStyle', 'openWebView', 'closeWithResult', 'openUrl', 'openSetting', 'chooseImage',
+    'setWebCacheToken', 'setStorage', 'getStorage', 'removeStorage', 'clearStorage', 'notifyFirstRender',
+    'getSDKInfo', 'getSafeAreaInsets', 'canOpenUrl'
+  ],
+  'QXLifecyclePlugin': ['subscribePageLifecycle', 'unsubscribePageLifecycle', 'getPageLifecycleState'],
+  // openPage 之外的方法透传给宿主 QXHostBridgeDelegate,是否支持由宿主决定
+  'QXHostBridgePlugin': ['openPage'],
+  'QXBlePlugin': [
+    'checkBluetoothPermission', 'requestBluetoothPermission', 'openBluetoothAdapter', 'closeBluetoothAdapter',
+    'getBluetoothAdapterState', 'startBluetoothDevicesDiscovery', 'stopBluetoothDevicesDiscovery',
+    'getBluetoothDevices', 'createBLEConnection', 'closeBLEConnection', 'getBLEDeviceServices',
+    'getBLEDeviceCharacteristics', 'writeBLECharacteristicValue', 'notifyBLECharacteristicValueChange',
+    'requestBLEMtu'
+  ]
+};
+
+interface SDKInfoResult {
+  platform: string;
+  sdkVersion: string;
+  apiLevel: number;
+  actions: Record<string, string[]>;
+}
+
+interface SafeAreaInsetsResult {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  statusBarHeight: number;
+}
+
+interface CanOpenUrlResult {
+  canOpen: boolean;
+}
 
 // ============ 回包结构(ArkTS 要求对象字面量必须有显式类型) ============
 
@@ -273,9 +324,76 @@ export class QXBasePlugin extends BasePlugin {
         callback.onSuccess(ACK_SUCCESS);
         return true;
 
+      // ---- 以下为新增 action,只新增分支,不改动上面任何已有 action ----
+      case 'getSDKInfo':
+        this.handleGetSDKInfo(callback);
+        return true;
+
+      case 'getSafeAreaInsets':
+        this.handleGetSafeAreaInsets(callback);
+        return true;
+
+      case 'canOpenUrl':
+        this.handleCanOpenUrl(params, callback);
+        return true;
+
       default:
         return false;
     }
+  }
+
+  // ---------------- 新增能力(H5 能力探测 / 安全区 / 安装检测) ----------------
+
+  /** SDK 信息:{ platform, sdkVersion, apiLevel, actions } */
+  private handleGetSDKInfo(callback: BridgeCallback): void {
+    const info: SDKInfoResult = {
+      platform: 'harmony',
+      sdkVersion: HAR_VERSION,
+      apiLevel: QX_API_LEVEL,
+      actions: QX_SUPPORTED_ACTIONS
+    };
+    callback.onSuccess(info);
+  }
+
+  /**
+   * 安全区(vp,= CSS px):{ top, bottom, left, right, statusBarHeight }
+   * 复用 getDeviceInfo 的避让区计算:沉浸式时 Web 组件延伸到状态栏 / 导航条下,重叠即状态栏与导航条高度;
+   * 非沉浸式(系统已避让)时 top / bottom 为 0,H5 不会重复避让。与 iOS / Android 含义一致。
+   */
+  private handleGetSafeAreaInsets(callback: BridgeCallback): void {
+    collectDeviceInfo(this.context)
+      .then((info: DeviceInfoResult) => {
+        const immersive: boolean = SafeAreaHolder.isImmersive();
+        const result: SafeAreaInsetsResult = {
+          top: immersive ? info.statusBarHeight : 0,
+          bottom: immersive ? info.navBarHeight : 0,
+          left: 0,
+          right: 0,
+          statusBarHeight: info.statusBarHeight
+        };
+        callback.onSuccess(result);
+      })
+      .catch((e: BusinessError) => callback.onError(QXBridgeError.failure(`获取安全区失败: ${e.message}`)));
+  }
+
+  /**
+   * 能否打开某个 URL / scheme:{ canOpen }
+   * 注意:第三方 scheme 需宿主入口模块 module.json5 声明 querySchemes,未声明的返回 false。
+   */
+  private handleCanOpenUrl(params: object | undefined, callback: BridgeCallback): void {
+    const url: string = (this.str(params, 'url') ?? '').trim();
+    if (url.length === 0) {
+      callback.onError(QXBridgeError.invalidParams('url 不能为空'));
+      return;
+    }
+    let canOpen: boolean = false;
+    try {
+      canOpen = bundleManager.canOpenLink(url);
+    } catch (e) {
+      canOpen = false;
+    }
+    const result: CanOpenUrlResult = { canOpen: canOpen };
+    callback.onSuccess(result);
   }
 
   // ---------------- 页面返回 ----------------
