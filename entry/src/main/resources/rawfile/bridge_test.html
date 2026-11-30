@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>QX Bridge 测试页</title>
+  <script src="./JDBridge.js"></script>
+  <style>
+    :root {
+      --bg: #f4efe7;
+      --panel: rgba(255, 255, 255, 0.92);
+      --ink: #1f2a37;
+      --muted: #667085;
+      --line: rgba(31, 42, 55, 0.12);
+      --primary: #0f766e;
+      --primary-2: #f59e0b;
+      --danger: #dc2626;
+      --shadow: 0 20px 50px rgba(15, 23, 42, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "PingFang SC", "Helvetica Neue", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at top left, rgba(245, 158, 11, 0.26), transparent 32%),
+        radial-gradient(circle at top right, rgba(15, 118, 110, 0.22), transparent 28%),
+        linear-gradient(180deg, #fbf7f2 0%, var(--bg) 100%);
+    }
+
+    .page {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 24px 16px 40px;
+    }
+
+    .hero {
+      padding: 24px;
+      border-radius: 28px;
+      background: linear-gradient(135deg, rgba(15, 118, 110, 0.94), rgba(12, 74, 110, 0.92));
+      color: #fff;
+      box-shadow: var(--shadow);
+    }
+
+    .hero h1 {
+      margin: 0;
+      font-size: 30px;
+      line-height: 1.15;
+    }
+
+    .hero p {
+      margin: 12px 0 0;
+      line-height: 1.6;
+      color: rgba(255, 255, 255, 0.88);
+    }
+
+    .section {
+      margin-top: 18px;
+      padding: 20px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(12px);
+    }
+
+    .section h2 {
+      margin: 0 0 14px;
+      font-size: 18px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+    }
+
+    button {
+      appearance: none;
+      border: 0;
+      border-radius: 18px;
+      padding: 14px 16px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #fff;
+      cursor: pointer;
+      background: linear-gradient(135deg, var(--primary), #155e75);
+      box-shadow: 0 12px 24px rgba(15, 118, 110, 0.18);
+    }
+
+    button.alt {
+      background: linear-gradient(135deg, var(--primary-2), #ea580c);
+      box-shadow: 0 12px 24px rgba(245, 158, 11, 0.2);
+    }
+
+    button.danger {
+      background: linear-gradient(135deg, var(--danger), #b91c1c);
+      box-shadow: 0 12px 24px rgba(220, 38, 38, 0.18);
+    }
+
+    .status {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .pill {
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: rgba(15, 118, 110, 0.08);
+    }
+
+    pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      border-radius: 18px;
+      padding: 16px;
+      min-height: 180px;
+      background: #101828;
+      color: #d1fae5;
+      font-size: 13px;
+      line-height: 1.55;
+      overflow: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <section class="hero">
+      <h1>QX Bridge 测试页</h1>
+      <p>这个静态 H5 用来直接验证 Native Bridge。下面的按钮会分别调用扫码、定位、设备信息和宿主支付能力。</p>
+    </section>
+
+    <section class="section">
+      <h2>原生能力</h2>
+      <div class="grid">
+        <button onclick="scanQRCode()">扫码</button>
+        <button onclick="getLocation()">定位</button>
+        <button onclick="getDeviceInfo()">设备信息</button>
+        <button class="alt" onclick="openPayment()">打开支付</button>
+        <button class="alt" onclick="openFRConfirmPay()">FR确认支付</button>
+        <button class="alt" onclick="runProgressTests()">宿主进度回调</button>
+        <button class="danger" onclick="clearLog()">清空日志</button>
+      </div>
+      <div class="status">
+        <div class="pill" id="bridgeState">Bridge 检查中...</div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>调用结果</h2>
+      <pre id="log"></pre>
+    </section>
+  </div>
+
+  <script>
+    const logView = document.getElementById('log');
+    const bridgeState = document.getElementById('bridgeState');
+
+    function writeLog(title, payload) {
+      const time = new Date().toLocaleTimeString();
+      const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+      logView.textContent = `[${time}] ${title}\n${serialized}\n\n` + logView.textContent;
+    }
+
+    function clearLog() {
+      logView.textContent = '';
+    }
+
+    function bridgeReady() {
+      return typeof window.JDBridge !== 'undefined' && typeof JDBridge.callNative === 'function';
+    }
+
+    function updateBridgeState() {
+      bridgeState.textContent = bridgeReady() ? 'Bridge 已就绪' : 'Bridge 未就绪';
+    }
+
+    function callNative(plugin, action, params) {
+      return new Promise((resolve, reject) => {
+        if (!bridgeReady()) {
+          reject(new Error('JDBridge 不可用'));
+          return;
+        }
+        JDBridge.callNative(plugin, {
+          action,
+          params: params || {},
+          success: (res) => resolve(res || {}),
+          error: (err) => reject(err || { message: `${plugin}.${action} 调用失败` })
+        });
+      });
+    }
+
+    async function runAction(title, task) {
+      try {
+        const result = await task();
+        writeLog(`${title} 成功`, result);
+      } catch (error) {
+        writeLog(`${title} 失败`, error);
+      }
+    }
+
+    function scanQRCode() {
+      runAction('扫码', () => callNative('QXBasePlugin', 'scanQRCode', {}));
+    }
+
+    function getLocation() {
+      runAction('定位', () => callNative('QXBasePlugin', 'location', {}));
+    }
+
+    function getDeviceInfo() {
+      runAction('设备信息', () => callNative('QXBasePlugin', 'getDeviceInfo', {}));
+    }
+
+    function openPayment() {
+      runAction('打开支付', () => callNative('QXHostBridgePlugin', 'openPage', {
+        url: 'app://pay',
+        params: {
+          amount: '88.88',
+          orderId: `H5_ORDER_${Date.now()}`
+        }
+      }));
+    }
+
+    function openFRConfirmPay() {
+      runAction('FR确认支付', () => callNative('QXHostBridgePlugin', 'openPage', {
+        url: 'app://openFRConfirmPay',
+        params: {
+          orderSeq: `FR_ORDER_${Date.now()}`,
+          stationName: '测试充电站',
+          powerConnectorId: 'CONNECTOR_001'
+        }
+      }));
+    }
+
+    // ---------- 宿主进度回调测试(QXHostBridgePlugin 带 progress 的代理方法) ----------
+    // Demo 宿主的 demoProgress:立即回 processing,子线程每隔 intervalMs 回 charging,最后回 done;
+    // done 之后宿主故意再回一次 progress(late)和一次 completion(duplicate),SDK 应全部忽略。
+    function wait(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function callWithProgress(action, params, settleWaitMs) {
+      return new Promise((resolve) => {
+        const progress = [];
+        const successes = [];
+        const errors = [];
+        JDBridge.callNative('QXHostBridgePlugin', {
+          action,
+          params: params || {},
+          progress: (data) => {
+            progress.push(data && data.status !== undefined ? data.status : data);
+            writeLog(`${action} progress`, data);
+          },
+          success: (data) => {
+            successes.push(data);
+            writeLog(`${action} success`, data);
+            // 结束后再等一会儿,确认迟到的 progress / 重复 completion 没有送达
+            setTimeout(() => resolve({ progress, successes, errors }), settleWaitMs);
+          },
+          error: (err) => {
+            errors.push(err);
+            writeLog(`${action} error`, err);
+            resolve({ progress, successes, errors });
+          }
+        });
+      });
+    }
+
+    async function runProgressTests() {
+      if (!bridgeReady()) {
+        writeLog('进度回调测试', 'JDBridge 不可用');
+        return;
+      }
+      const startedAt = Date.now();
+      const a = await callWithProgress('demoProgress', { intervalMs: 800, steps: 3 }, 2500);
+      const caseA = {
+        progress: a.progress,
+        successCount: a.successes.length,
+        final: a.successes[0] && a.successes[0].status,
+        pass: JSON.stringify(a.progress) === JSON.stringify(['processing', 'charging-1', 'charging-2', 'charging-3'])
+          && a.successes.length === 1 && a.successes[0].status === 'done' && a.errors.length === 0
+      };
+      // 回退路径:宿主新方法对其它方法转调旧实现,只回 completion,不应有 progress
+      const b = await callWithProgress('getToken', {}, 1000);
+      const caseB = {
+        progress: b.progress,
+        successCount: b.successes.length,
+        pass: b.progress.length === 0 && b.successes.length === 1 && b.errors.length === 0
+      };
+      const summary = {
+        caseA_progress: caseA,
+        caseB_fallback: caseB,
+        pass: caseA.pass && caseB.pass,
+        costMs: Date.now() - startedAt
+      };
+      writeLog(summary.pass ? '进度回调测试 通过' : '进度回调测试 未通过', summary);
+      // 结果回报给宿主打日志,便于真机自动验证
+      JDBridge.callNative('QXHostBridgePlugin', {
+        action: 'demoReport',
+        params: summary,
+        success: () => {},
+        error: () => {}
+      });
+    }
+
+    window.addEventListener('JDBridgeReady', updateBridgeState);
+    updateBridgeState();
+    writeLog('页面已加载', { userAgent: navigator.userAgent });
+
+    // 带 #autotest-close 打开:发起慢速 demoProgress,1 秒后关闭页面,宿主之后继续回调,验证 App 不崩
+    if (location.hash.indexOf('autotest-close') >= 0) {
+      (async () => {
+        for (let i = 0; i < 50 && !bridgeReady(); i++) {
+          await wait(100);
+        }
+        await wait(500);
+        JDBridge.callNative('QXHostBridgePlugin', {
+          action: 'demoProgress',
+          params: { intervalMs: 1500, steps: 3 },
+          progress: (d) => writeLog('demoProgress progress', d),
+          success: () => {},
+          error: () => {}
+        });
+        await wait(1000);
+        JDBridge.callNative('QXBasePlugin', { action: 'goBack', success: () => {}, error: () => {} });
+      })();
+    } else if (location.hash.indexOf('autotest') >= 0) {
+      // 带 #autotest 打开时自动跑进度回调测试
+      (async () => {
+        for (let i = 0; i < 50 && !bridgeReady(); i++) {
+          await wait(100);
+        }
+        await wait(500);
+        runProgressTests();
+      })();
+    }
+  </script>
+</body>
+</html>

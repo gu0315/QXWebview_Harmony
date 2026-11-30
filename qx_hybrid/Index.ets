@@ -21,7 +21,7 @@ export { QXWebDebug } from './src/main/ets/utils/WebDebug';
 // 宿主代理与相关类型
 export { QXHostDelegate, OpenWebViewOptions, QXNavigationBarStyle,
   parseNavigationBarStyle, navigationBarStyleJsValue,
-  QXHostBridgeDelegate, HostMethodResolve, HostMethodReject } from './src/main/ets/bridge/HostDelegate';
+  QXHostBridgeDelegate, HostMethodResolve, HostMethodReject, HostMethodProgress } from './src/main/ets/bridge/HostDelegate';
 
 // 桥类型(供高级用法/自定义插件)
 export { BridgeRequest, BridgeResponse, BridgeCallback, BridgeHost } from './src/main/ets/bridge/BridgeTypes';

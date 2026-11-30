@@ -76,6 +76,16 @@ struct Index {
         .width('100%').height(50).fontSize(17).fontColor(Color.White)
         .backgroundColor('#0A59F7').borderRadius(12).margin({ top: 12 })
         .onClick(() => this.enter())
+
+      // 宿主进度回调测试(bridge_test.html 自动跑):正常流程 / 进行中退出页面
+      Button('测试宿主进度回调')
+        .width('100%').height(50).fontSize(17).fontColor(Color.White)
+        .backgroundColor('#34C759').borderRadius(12).margin({ top: 12 })
+        .onClick(() => this.openBridgeTest('autotest'))
+      Button('进度回调 - 进行中退出页面')
+        .width('100%').height(50).fontSize(17).fontColor(Color.White)
+        .backgroundColor('#34C759').borderRadius(12).margin({ top: 12 })
+        .onClick(() => this.openBridgeTest('autotest-close'))
       }
       .width('100%')
       .padding({ left: 24, right: 24, bottom: 40 })
@@ -83,6 +93,20 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor('#FFFFFF')
+  }
+
+  private openBridgeTest(hash: string): void {
+    const params: LaunchParams = {
+      url: `resource://rawfile/bridge_test.html#${hash}`,
+      phone: this.phone.trim(),
+      vin: this.vin.trim(),
+      mac: this.mac.trim(),
+      token: this.token.trim()
+    };
+    router.pushUrl({ url: 'pages/WebPage', params: params })
+      .catch((e: Object) => {
+        promptAction.showToast({ message: `跳转失败: ${JSON.stringify(e)}` });
+      });
   }
 
   private enter(): void {

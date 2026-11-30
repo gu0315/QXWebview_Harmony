@@ -21,6 +21,56 @@ const apiLevel = info?.apiLevel ?? 0; // 旧版 SDK → 0
 const canClose = info?.actions?.QXBasePlugin?.includes('closeWebView');
 ```
 
+## 1.1 宿主代理:自定义方法回传中间状态(进行中 → 已完成)
+
+原来宿主自定义方法只有一个 completion,只能回一次。新增**可选**代理方法,宿主可多次回传中间状态,最后再回最终结果。宿主不实现时走原有方法,行为不变。
+
+| 端 | 新增(可选) | 说明 |
+|---|---|---|
+| Android | 新接口 `QXWebViewHostProgressDelegate : QXWebViewHostDelegate`,方法 `webViewRequestCustomMethodWithProgress(methodName, params, progress, completion)` | 用子接口而不是给旧接口加默认方法:Kotlin 接口默认方法对 Java 实现类不一定生效,子接口对已接入宿主零影响。实现子接口后,自定义方法统一走新方法 |
+| iOS | `QXWebViewHostDelegate` 新增 `@objc optional webViewRequestCustomMethod(webViewController:methodName:params:progress:completion:)` | 实现后优先走它,未实现回退到原有两个方法 |
+| 鸿蒙 | `QXHostBridgeDelegate` 新增可选 `onCustomMethodWithProgress(method, params, progress, resolve, reject)`;导出类型 `HostMethodProgress` | 实现后优先走它,未实现仍走 `onCustomMethod` |
+
+约定(三端一致):
+- `progress(data)` 可调多次,下发 `complete:false`,H5 的 `progress` 回调收到,callbackId 保留。
+- `completion` / `resolve` / `reject` 只认第一次;结束后再调 `progress` 会被忽略。
+- 可在任意线程调用;不需要中间状态的方法直接调 completion 即可。
+- 只作用于自定义方法,`openPage` 不变。
+- iOS / Android 的 completion 没有失败通道,失败请放在数据里(如 `{ status: 'failed', message }`);鸿蒙另有 `reject`。
+
+H5 调用(需回调式,Promise 只能 resolve 一次):
+
+```js
+JDBridge.callNative('QXHostBridgePlugin', {
+  action: 'startXxx',
+  params: {},
+  progress: (data) => { /* { status: 'processing' } ,可多次 */ },
+  success: (data) => { /* 最终结果 */ },
+  error: (err) => {}
+});
+```
+
+Demo 验证:三端 Demo 宿主实现了 `demoProgress`(立即回 processing,间隔回 charging-1~3,最后 done;done 后故意再回一次 progress 和 completion)。测试页 `bridge_test.html`(Android assets / iOS bundle / 鸿蒙 rawfile)带 `#autotest` 时自动校验状态序列、只回一次、其它方法回退旧实现;带 `#autotest-close` 时 1 秒后关闭页面,宿主继续回调,验证不崩。入口:各 Demo 首页「测试宿主进度回调」按钮;自动启动参数 Android `--ez qx_autotest true` / `qx_autotest_close`,iOS `-- -qxAutoTest` / `-qxAutoTestClose`。
+
+注意:状态绑在这一次调用上,页面刷新或关闭后后续状态会丢掉。流程较长且需要中途恢复的,建议宿主再提供一个查询当前状态的方法,H5 进页面先查一次。旧 H5 不传 `progress` 时只收到最终结果。
+
+宿主示例(iOS):
+
+```swift
+func webViewRequestCustomMethod(webViewController: QXWebViewController, methodName: String,
+                                params: [String: Any]?, progress: @escaping (Any?) -> Void,
+                                completion: @escaping (Any?) -> Void) {
+    switch methodName {
+    case "startXxx":
+        progress(["status": "processing"])
+        OtherSDK.start { progress(["status": "charging"]) } onDone: { completion(["status": "done"]) }
+    default:
+        // 其余方法沿用原有实现
+        webViewRequestCustomMethod(webViewController: webViewController, methodName: methodName, params: params, completion: completion)
+    }
+}
+```
+
 ## 2. 新增配置(默认值 = 原有行为)
 
 ### 2.1 可信域名(限制哪些页面能调用桥接)
@@ -69,6 +119,12 @@ iOS 的 WKWebView 系统已支持文件选择与网页定位授权,无需开关�
 
 `1006 FORBIDDEN`:页面未授权调用(可信域名 / iframe 限制)。三端枚举均为追加,不影响已有错误码。
 
+## 3.1 稳定性修复(仅鸿蒙)
+
+原生回调 H5 统一走 `QXWebView.ets` 的 `WebViewBridgeHost.runJavaScript`。Web 组件销毁后 `controller.runJavaScript` 会**同步**抛 BusinessError 17100001,原来只有 `.catch`(只接异步 reject)。典型场景:宿主异步方法(`QXHostBridgePlugin` 的 `resolve` / `reject`)几分钟后才回调,期间用户已退出页面,异常会抛进宿主回调,宿主未捕获则 App 崩溃。现外层加 `try/catch` 吞掉,结果静默丢弃,与 Android / iOS 一致。页面存活时行为不变。
+
+宿主异步方法回调时机说明(三端):SDK 无超时,前台延迟几分钟回调没问题;可在任意线程回调(Android / iOS 内部切主线程,鸿蒙本身在 UI 线程);页面已关闭或已刷新时结果静默丢弃;H5 侧调用这类方法不要设短超时。
+
 ## 4. 本次不改(会影响已接入 H5,只记录)
 
 以下为三端不一致或设计瑕疵,直接修改会破坏已接入 H5 的兼容,H5 侧已做兼容处理;若要统一,应以「新增字段 / 新 action」方式进行,旧的不动:
@@ -89,4 +145,4 @@ iOS 的 WKWebView 系统已支持文件选择与网页定位授权,无需开关�
 - `QXBlePlugin`:全部
 - 其它宿主可能用到:`chooseImage` / `downloadAndOpenFile` / `openWebView` / `closeWithResult` / `setNavigationBarStyle` / 存储类
 
-改动点均为「`switch` 新增分支 + 分发层在默认配置下为空操作的检查」,已有 action 的代码路径未改。
+改动点均为「`switch` 新增分支 + 分发层在默认配置下为空操作的检查」,已有 action 的代码路径未改;宿主代理新增方法只在宿主实现时生效,未实现时走原有代码路径。

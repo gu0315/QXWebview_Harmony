@@ -40,9 +40,15 @@ class WebViewBridgeHost implements BridgeHost {
   }
 
   runJavaScript(script: string): void {
-    this.controller.runJavaScript(script).catch(() => {
-      // 页面未就绪时忽略。
-    });
+    try {
+      this.controller.runJavaScript(script).catch(() => {
+        // 页面未就绪时忽略。
+      });
+    } catch (e) {
+      // Web 组件已销毁(controller 已解绑)时 ArkWeb 会同步抛 17100001,.catch 接不住。
+      // 典型场景:宿主异步方法几分钟后才 resolve,期间用户已退出页面。
+      // 吞掉异常,避免抛进宿主的回调导致崩溃;结果本就无人接收,与 Android / iOS 静默丢弃一致。
+    }
   }
 
   getController(): webview.WebviewController {

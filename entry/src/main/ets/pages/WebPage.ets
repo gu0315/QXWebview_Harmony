@@ -6,7 +6,7 @@
 import { router } from '@kit.ArkUI';
 import { QXWebView, QXWebViewController, QXHostDelegate, OpenWebViewOptions, QXNavigationBarStyle,
   navigationBarStyleJsValue,
-  QXHostBridgeDelegate, HostMethodResolve, HostMethodReject } from 'qx-hybrid';
+  QXHostBridgeDelegate, HostMethodResolve, HostMethodReject, HostMethodProgress } from 'qx-hybrid';
 import { FRConfirmPayResultCenter } from '../common/FRConfirmPayResultCenter';
 
 interface LaunchParams {
@@ -43,6 +43,21 @@ interface FRConfirmPayResult {
 /** getToken 的返回数据 */
 interface TokenResult {
   token: string;
+}
+
+/** demoProgress 的状态数据 */
+interface StatusPayload {
+  status: string;
+  time: number;
+}
+
+function statusPayload(status: string): StatusPayload {
+  const payload: StatusPayload = { status: status, time: Date.now() };
+  return payload;
+}
+
+function toNum(value: Object | undefined, fallback: number): number {
+  return typeof value === 'number' ? value as number : fallback;
 }
 
 /** 未处理的 url / 未知方法的统一返回,与 iOS / Android 的 default 分支对齐 */
@@ -131,6 +146,49 @@ class DemoHostBridgeDelegate implements QXHostBridgeDelegate {
       list: [car]
     };
     return info;
+  }
+
+  /** 带中间状态的自定义方法:实现后自定义方法优先走这里,其余方法转调 onCustomMethod。 */
+  onCustomMethodWithProgress(method: string, params: object | undefined, progress: HostMethodProgress,
+    resolve: HostMethodResolve, reject: HostMethodReject): void {
+    if (method === 'demoProgress') {
+      this.runDemoProgress(params, progress, resolve);
+      return;
+    }
+    if (method === 'demoReport') {
+      // bridge_test.html 回报的测试结果
+      console.info(`[ProgressTest] ${JSON.stringify(params)}`);
+      resolve(statusPayload('reported'));
+      return;
+    }
+    this.onCustomMethod(method, params, resolve, reject);
+  }
+
+  /**
+   * 模拟「宿主调其它 SDK、多次回传状态」:立即回 processing,每隔 intervalMs 回 charging-N,最后回 done;
+   * done 之后故意再回一次 progress 和 resolve,验证 SDK 会忽略。
+   */
+  private runDemoProgress(params: object | undefined, progress: HostMethodProgress, resolve: HostMethodResolve): void {
+    const p: Record<string, Object> = (params as Record<string, Object>) ?? {};
+    const interval: number = toNum(p['intervalMs'], 800);
+    const steps: number = toNum(p['steps'], 3);
+    progress(statusPayload('processing'));
+    let n: number = 0;
+    const tick = (): void => {
+      n++;
+      if (n <= steps) {
+        progress(statusPayload(`charging-${n}`));
+        setTimeout(tick, interval);
+        return;
+      }
+      resolve(statusPayload('done'));
+      setTimeout(() => {
+        progress(statusPayload('late'));
+        resolve(statusPayload('duplicate'));
+        console.info('[ProgressTest] demoProgress host finished');
+      }, 300);
+    };
+    setTimeout(tick, interval);
   }
 
   onCustomMethod(method: string, params: object | undefined,

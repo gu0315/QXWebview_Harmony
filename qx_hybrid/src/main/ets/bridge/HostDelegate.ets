@@ -88,6 +88,8 @@ export interface QXHostDelegate {
 /** 宿主桥自定义方法的结果回调。 */
 export type HostMethodResolve = (data: Object) => void;
 export type HostMethodReject = (message: string) => void;
+/** 宿主桥自定义方法的中间状态回调(complete=false,可多次)。 */
+export type HostMethodProgress = (data: Object) => void;
 
 /**
  * 宿主桥代理。对应 Android QXHostBridgePlugin -> QXWebViewHostDelegate。
@@ -111,4 +113,16 @@ export interface QXHostBridgeDelegate {
    */
   onCustomMethod(method: string, params: object | undefined,
     resolve: HostMethodResolve, reject: HostMethodReject): void;
+
+  /**
+   * 自定义方法(支持回传中间状态,如 进行中 -> 已完成)。可选,增量能力:
+   * 实现后自定义方法(openPage 除外)优先走这里,未实现时仍走 onCustomMethod,行为不变。
+   * 对应 Android QXWebViewHostProgressDelegate / iOS webViewRequestCustomMethod(...progress:completion:)。
+   * @param progress 回传中间状态,可调用多次,H5 的 progress 回调收到;resolve / reject 之后再调会被忽略
+   * @param resolve 最终成功结果;resolve / reject 只认第一次,调用后本次调用结束
+   * @param reject 最终失败
+   * 不需要中间状态的方法直接调 resolve 即可。
+   */
+  onCustomMethodWithProgress?(method: string, params: object | undefined,
+    progress: HostMethodProgress, resolve: HostMethodResolve, reject: HostMethodReject): void;
 }
