@@ -151,7 +151,7 @@ export class JDBridge {
       return;
     }
 
-    const callback: BridgeCallback = new PluginCallback(this, callbackId);
+    const callback: BridgeCallback = new PluginCallback(this, callbackId, req.hasProgress === true);
 
     try {
       const handled: boolean = plugin.execute(this.host, action, req.params, callback);
@@ -387,10 +387,12 @@ class JDBridgeModule implements IBridgePlugin {
 class PluginCallback implements BridgeCallback {
   private bridge: JDBridge;
   private callbackId?: string;
+  readonly acceptsProgress: boolean;
 
-  constructor(bridge: JDBridge, callbackId?: string) {
+  constructor(bridge: JDBridge, callbackId?: string, acceptsProgress: boolean = false) {
     this.bridge = bridge;
     this.callbackId = callbackId;
+    this.acceptsProgress = acceptsProgress;
   }
 
   onSuccess(result?: Object): void {

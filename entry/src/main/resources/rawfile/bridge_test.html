@@ -273,6 +273,17 @@
       });
     }
 
+    function callWithoutProgress(action) {
+      return new Promise((resolve) => {
+        JDBridge.callNative('QXHostBridgePlugin', {
+          action,
+          params: {},
+          success: (data) => resolve(data),
+          error: () => resolve(null)
+        });
+      });
+    }
+
     async function runProgressTests() {
       if (!bridgeReady()) {
         writeLog('进度回调测试', 'JDBridge 不可用');
@@ -294,10 +305,17 @@
         successCount: b.successes.length,
         pass: b.progress.length === 0 && b.successes.length === 1 && b.errors.length === 0
       };
+      // 不传 progress(旧 H5 的调用方式):只走宿主原有方法。demoProgress 只写在新方法里,原有方法应回「未知的方法」
+      const c = await callWithoutProgress('demoProgress');
+      const caseC = { result: c, pass: !!c && c.success === false };
+      const d = await callWithoutProgress('getUserInfo');
+      const caseD = { pass: !!d && d.success !== false };
       const summary = {
         caseA_progress: caseA,
         caseB_fallback: caseB,
-        pass: caseA.pass && caseB.pass,
+        caseC_noProgress: caseC,
+        caseD_getUserInfo: caseD,
+        pass: caseA.pass && caseB.pass && caseC.pass && caseD.pass,
         costMs: Date.now() - startedAt
       };
       writeLog(summary.pass ? '进度回调测试 通过' : '进度回调测试 未通过', summary);

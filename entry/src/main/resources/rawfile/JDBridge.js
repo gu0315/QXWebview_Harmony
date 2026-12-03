@@ -166,6 +166,10 @@
             params: params,
             callbackId: callbackId
         };
+        // 告诉原生本次调用能接收中间状态;没传 progress 时不带此字段,报文与旧版一致
+        if (callbackId && typeof progressFunc == 'function') {
+            request.hasProgress = true;
+        }
         window.XWebView._callNative(JSON.stringify(request));
     };
 

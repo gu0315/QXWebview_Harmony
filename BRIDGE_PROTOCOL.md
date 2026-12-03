@@ -10,7 +10,8 @@ window.XWebView._callNative(JSON.stringify({
   plugin: "QXBasePlugin",   // 目标插件名
   action: "getDeviceInfo",  // 方法名
   params: { /* 入参对象 */ },
-  callbackId: "cb_123"      // 由 H5 生成,用于匹配响应
+  callbackId: "cb_123",     // 由 H5 生成,用于匹配响应
+  hasProgress: true         // 可选,H5 传了 progress 回调时才带
 }));
 ```
 

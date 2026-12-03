@@ -116,7 +116,7 @@ export interface QXHostBridgeDelegate {
 
   /**
    * 自定义方法(支持回传中间状态,如 进行中 -> 已完成)。可选,增量能力:
-   * 实现后自定义方法(openPage 除外)优先走这里,未实现时仍走 onCustomMethod,行为不变。
+   * H5 调用时传了 progress 的自定义方法(openPage 除外)优先走这里;没传 progress 或未实现时仍走 onCustomMethod,行为不变。
    * 对应 Android QXWebViewHostProgressDelegate / iOS webViewRequestCustomMethod(...progress:completion:)。
    * @param progress 回传中间状态,可调用多次,H5 的 progress 回调收到;resolve / reject 之后再调会被忽略
    * @param resolve 最终成功结果;resolve / reject 只认第一次,调用后本次调用结束

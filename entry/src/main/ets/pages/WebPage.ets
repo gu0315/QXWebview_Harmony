@@ -148,17 +148,11 @@ class DemoHostBridgeDelegate implements QXHostBridgeDelegate {
     return info;
   }
 
-  /** 带中间状态的自定义方法:实现后自定义方法优先走这里,其余方法转调 onCustomMethod。 */
+  /** 带中间状态的自定义方法:H5 传了 progress 时走这里,其余方法转调 onCustomMethod。 */
   onCustomMethodWithProgress(method: string, params: object | undefined, progress: HostMethodProgress,
     resolve: HostMethodResolve, reject: HostMethodReject): void {
     if (method === 'demoProgress') {
       this.runDemoProgress(params, progress, resolve);
-      return;
-    }
-    if (method === 'demoReport') {
-      // bridge_test.html 回报的测试结果
-      console.info(`[ProgressTest] ${JSON.stringify(params)}`);
-      resolve(statusPayload('reported'));
       return;
     }
     this.onCustomMethod(method, params, resolve, reject);
@@ -194,6 +188,12 @@ class DemoHostBridgeDelegate implements QXHostBridgeDelegate {
   onCustomMethod(method: string, params: object | undefined,
     resolve: HostMethodResolve, reject: HostMethodReject): void {
     console.info(`宿主自定义方法: ${method}, params=${JSON.stringify(params)}`);
+    if (method === 'demoReport') {
+      // bridge_test.html 回报的测试结果
+      console.info(`[ProgressTest] ${JSON.stringify(params)}`);
+      resolve(statusPayload('reported'));
+      return;
+    }
     if (method === 'getUserInfo') {
       resolve(this.buildUserInfo());
       return;

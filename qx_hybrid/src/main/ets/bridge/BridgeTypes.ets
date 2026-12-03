@@ -8,12 +8,14 @@
 
 import { webview } from '@kit.ArkWeb';
 
-/** JS 调原生的请求报文:{ plugin, action, params, callbackId }。 */
+/** JS 调原生的请求报文:{ plugin, action, params, callbackId, hasProgress }。 */
 export interface BridgeRequest {
   plugin?: string;
   action?: string;
   params?: object;
   callbackId?: string;
+  /** H5 本次调用是否传了 progress 回调;旧 H5 不带该字段。 */
+  hasProgress?: boolean;
 }
 
 /** 序列化到 JS 的响应报文结构。字段与 Android Response.kt 一致。 */
@@ -68,6 +70,8 @@ export class BridgeResponse {
  * - onProgress:流式进度(complete=false,用于 notify/subscribe 等持续推送)
  */
 export interface BridgeCallback {
+  /** H5 本次调用是否传了 progress 回调;旧 H5 恒为 false。 */
+  readonly acceptsProgress?: boolean;
   onSuccess(result?: Object): void;
   onError(errMsg?: string): void;
   onProgress(data?: Object): void;

@@ -70,8 +70,8 @@ export class QXHostBridgePlugin extends BasePlugin {
       return true;
     }
 
-    // 新增:宿主实现了带中间状态的方法时优先走它;未实现时走原有 onCustomMethod,行为不变。
-    if (del.onCustomMethodWithProgress) {
+    // H5 传了 progress 且宿主实现了带中间状态的方法时走它;否则(含旧 H5)走原有 onCustomMethod,行为不变。
+    if (callback.acceptsProgress === true && del.onCustomMethodWithProgress) {
       let finished: boolean = false;
       const progress = (data: Object): void => {
         if (!finished) {
