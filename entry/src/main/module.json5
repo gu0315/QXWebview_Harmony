@@ -24,7 +24,9 @@
       "qqmap",
       // H5 跳转 weixin://(唤起微信/小程序)。startAbility 唤起本身不需要声明,
       // 声明后才能用 canOpenLink 判断微信是否已安装。
-      "weixin"
+      "weixin",
+      // H5 跳转 alipays://(唤起支付宝,如蚂蚁信用授权)。同上,仅 canOpenLink 检测需要。
+      "alipays"
     ],
     "deliveryWithInstall": true,
     "installationFree": false,
