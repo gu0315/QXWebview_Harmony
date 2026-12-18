@@ -3,8 +3,7 @@
  * H5 调 QXHostBridgePlugin 的 getUserInfo -> DemoHostBridgeDelegate 返回 {phone, list:[{vin,mac}]}。
  */
 
-import { router, window } from '@kit.ArkUI';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { router } from '@kit.ArkUI';
 import { QXWebView, QXWebViewController, QXHostDelegate, OpenWebViewOptions, QXNavigationBarStyle,
   navigationBarStyleJsValue,
   QXHostBridgeDelegate, HostMethodResolve, HostMethodReject, HostMethodProgress } from 'qx-hybrid';
@@ -253,43 +252,6 @@ class DemoHostBridgeDelegate implements QXHostBridgeDelegate {
   }
 }
 
-// 同一窗口内的多个 WebView 共用方向设置，最后一个隐藏后才恢复宿主方向。
-class PortraitLock {
-  private static locks: Map<string, PortraitLock> = new Map();
-  private count: number = 0;
-  private previous?: window.Orientation;
-  private pending: Promise<void> = Promise.resolve();
-
-  static update(name: string, visible: boolean): void {
-    const lock = PortraitLock.locks.get(name) ?? new PortraitLock();
-    PortraitLock.locks.set(name, lock);
-    lock.count += visible ? 1 : -1;
-    if (visible ? lock.count !== 1 : lock.count !== 0) {
-      return;
-    }
-    // 串行处理快速进出页面，防止异步恢复覆盖下一页的竖屏设置。
-    const request = lock.pending.then(async (): Promise<void> => {
-      const win = window.findWindow(name);
-      if (visible) {
-        const previous = win.getPreferredOrientation();
-        await win.setPreferredOrientation(window.Orientation.PORTRAIT);
-        lock.previous = previous;
-      } else if (lock.previous !== undefined) {
-        await win.setPreferredOrientation(lock.previous);
-        lock.previous = undefined;
-      }
-    }).catch((err: BusinessError): void => {
-      console.warn('QXWebView 设置窗口方向失败: ' + err.message);
-    });
-    lock.pending = request;
-    request.then((): void => {
-      if (lock.pending === request && lock.count === 0) {
-        PortraitLock.locks.delete(name);
-      }
-    });
-  }
-}
-
 @Entry
 @Component
 struct WebPage {
@@ -299,31 +261,13 @@ struct WebPage {
   private hostBridgeDelegate: DemoHostBridgeDelegate = new DemoHostBridgeDelegate('', '', '', '');
   /** 把本页(@Entry)的显示/隐藏转给 QXWebView,H5 才能收到 pageShow/pageHide 生命周期事件。 */
   private webController: QXWebViewController = new QXWebViewController();
-  private lockedWindow?: string;
 
   onPageShow(): void {
-    const name = this.getUIContext().getWindowName();
-    if (name && !this.lockedWindow) {
-      this.lockedWindow = name;
-      PortraitLock.update(name, true);
-    }
     this.webController.onPageShow();
   }
 
   onPageHide(): void {
-    this.releasePortraitLock();
     this.webController.onPageHide();
-  }
-
-  aboutToDisappear(): void {
-    this.releasePortraitLock();
-  }
-
-  private releasePortraitLock(): void {
-    if (this.lockedWindow) {
-      PortraitLock.update(this.lockedWindow, false);
-      this.lockedWindow = undefined;
-    }
   }
 
   /**

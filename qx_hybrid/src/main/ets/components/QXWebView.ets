@@ -24,6 +24,7 @@ import { StorageUtil } from '../utils/StorageUtil';
 import { SafeAreaHolder } from '../utils/SafeAreaHolder';
 import { QXWebDebug } from '../utils/WebDebug';
 import { QXUIContextHolder } from '../utils/UIContextHolder';
+import { QXPortraitLock } from '../utils/PortraitLock';
 import { QXBasePlugin } from '../plugins/QXBasePlugin';
 import { QXBlePlugin } from '../plugins/QXBlePlugin';
 import { QXLifecyclePlugin } from '../plugins/QXLifecyclePlugin';
@@ -106,6 +107,8 @@ export struct QXWebView {
   private avoidAreaListener: ((data: window.AvoidAreaOptions) => void) | null = null;
   /** 本组件所在的 UIContext,登记到 QXUIContextHolder 供工具类弹窗用。 */
   private uiContext: UIContext | null = null;
+  /** H5 显示期间把窗口锁为竖屏,隐藏 / 销毁后恢复宿主方向。 */
+  private portraitLock: QXPortraitLock = new QXPortraitLock();
 
   aboutToAppear(): void {
     const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
@@ -116,6 +119,9 @@ export struct QXWebView {
     // 弹窗挂到看不见的地方,表现为「点了没反应」且无任何报错。
     this.uiContext = this.getUIContext();
     QXUIContextHolder.set(this.uiContext);
+    // 承载页没有转调 onPageShow 时也能锁竖屏;转调了则由控制器在遮挡 / 返回时释放和重新加锁。
+    this.portraitLock.bind(this.uiContext);
+    this.portraitLock.acquire();
 
     // H5 调试开关。必须赶在下面 build() 创建 Web 组件之前,所以放在 aboutToAppear 最前面。
     // 默认 debug 包开、release 包关,集成方不用在自己的 UIAbility 里写任何代码。
@@ -141,7 +147,7 @@ export struct QXWebView {
     this.lifecyclePlugin.setUrl(this.url);
     // 把生命周期插件和桥宿主一起交给控制器:承载页 onPageShow/onPageHide 转调生命周期,
     // onBackPress 通过 host 拿到 WebviewController 做 H5 逐级后退。
-    this.webController?.attach(this.lifecyclePlugin, host);
+    this.webController?.attach(this.lifecyclePlugin, host, this.portraitLock);
 
     // 注册插件(与 Android QXBridgePluginRegister.registerAllPlugins 对齐)。
     const basePlugin: QXBasePlugin =
@@ -239,6 +245,8 @@ export struct QXWebView {
     }
     this.avoidAreaListener = null;
     this.immersiveWindow = null;
+
+    this.portraitLock.release();
 
     // 只清掉自己登记的那份,若期间已有新的 QXWebView 登记则不动。
     QXUIContextHolder.clear(this.uiContext);

@@ -20,19 +20,23 @@
 import { webview } from '@kit.ArkWeb';
 import { QXLifecyclePlugin } from '../plugins/QXLifecyclePlugin';
 import { BridgeHost } from '../bridge/BridgeTypes';
+import { QXPortraitLock } from '../utils/PortraitLock';
 
 export class QXWebViewController {
   private lifecycle: QXLifecyclePlugin | null = null;
   private host: BridgeHost | null = null;
+  private portraitLock: QXPortraitLock | null = null;
 
   /** 由 QXWebView 在 aboutToAppear 时调用,集成方无需关心。 */
-  attach(lifecycle: QXLifecyclePlugin, host: BridgeHost): void {
+  attach(lifecycle: QXLifecyclePlugin, host: BridgeHost, portraitLock: QXPortraitLock): void {
     this.lifecycle = lifecycle;
     this.host = host;
+    this.portraitLock = portraitLock;
   }
 
   /** 承载页面 onPageShow 时调用。 */
   onPageShow(): void {
+    this.portraitLock?.acquire();
     this.lifecycle?.notifyState('pageWillShow', 'onPageShow');
     this.lifecycle?.notifyState('pageShow', 'onPageShow');
   }
@@ -41,6 +45,8 @@ export class QXWebViewController {
   onPageHide(): void {
     this.lifecycle?.notifyState('pageWillHide', 'onPageHide');
     this.lifecycle?.notifyState('pageHide', 'onPageHide');
+    // 被宿主原生页遮住时恢复宿主方向,回到 H5 时 onPageShow 再锁竖屏。
+    this.portraitLock?.release();
   }
 
   /**
