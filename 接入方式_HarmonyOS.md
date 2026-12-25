@@ -5,17 +5,17 @@
 
 DevEco Studio 5.0+ · compatibleSdkVersion `5.0.0(12)`
 
-产物:`qx-hybrid.har`
+本次交付文件为 `qx_hybrid.har`，依赖名仍为 `qx-hybrid`。如果原工程把文件命名为 `qx-hybrid.har`，可沿用原文件名和依赖路径。
 
 ## 接入方式
 
-**1. 把 `qx-hybrid.har` 复制到你的项目 `libs/` 目录**
+**1. 把 `qx_hybrid.har` 复制到入口模块的 `libs/` 目录**
 
 **2. 在模块的 `oh-package.json5` 中添加依赖:**
 
 ```json5
 "dependencies": {
-  "qx-hybrid": "file:./libs/qx-hybrid.har"
+  "qx-hybrid": "file:./libs/qx_hybrid.har"
 }
 ```
 
@@ -171,18 +171,24 @@ export class MyHostBridgeDelegate implements QXHostBridgeDelegate {
 ### ② 页面代理:返回 / 关闭 / 新开页 / 导航栏
 
 > 仅**方式二(嵌入式)**需要。方式一(命名路由)已内置默认实现,可跳过本段。
+
+从 0.1.30 起，自定义承载页调用 `openWebView` 且 `forResult` 为真时，请将 `options.pageId` 传给新页的 `QXWebView.pageId`。如果路由异步失败，新页面不会创建，此时在宿主的失败回调中调用 `PageResultCenter.rejectOpen(options.pageId)`，让原页面收到错误。正常回传和用户取消仍由 SDK 处理。
 >
 > 注意接口方法名与类型(照抄即可):没有 `onGoBack`;导航栏枚举是 **`QXNavigationBarStyle`**(不是 `NavigationBarStyle`);`onCloseWithResult` 的参数类型是 **`Object`**(大写)。返回键的「有历史就后退、到根才关页」由 SDK 内部处理,`goBack` 到根时会回调 `onCloseWebView`。
 
 ```typescript
 import { router } from '@kit.ArkUI';
-import { QXHostDelegate, OpenWebViewOptions, QXNavigationBarStyle } from 'qx-hybrid';
+import { QXHostDelegate, OpenWebViewOptions, QXNavigationBarStyle, PageResultCenter } from 'qx-hybrid';
 
 export class MyHostDelegate implements QXHostDelegate {
   onCloseWebView(): void { router.back(); }
   onCloseWithResult(result: Object): void { router.back(); }
   onOpenWebView(options: OpenWebViewOptions): void {
-    router.pushUrl({ url: 'pages/ChargePage', params: options });
+    router.pushUrl({ url: 'pages/ChargePage', params: options }).catch(() => {
+      if (options.forResult) {
+        PageResultCenter.rejectOpen(options.pageId);
+      }
+    });
   }
   onSetNavigationBarStyle(style: QXNavigationBarStyle): void { /* 按需设置导航栏 */ }
   // onFirstRender?(): void {}  // 可选,H5 首屏渲染完成回调

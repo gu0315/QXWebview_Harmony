@@ -18,16 +18,16 @@
 ### 方式 A:DevEco Studio(图形界面)
 1. 右上角模块选 `qx_hybrid`。
 2. 菜单 `Build > Make Module 'qx_hybrid'`。
-3. 产物:`qx_hybrid/build/default/outputs/default/qx-hybrid.har`。
+3. 产物:`qx_hybrid/build/default/outputs/default/qx_hybrid.har`。
 
 ### 方式 B:命令行(CI 用)
 ```bash
-# 在工程根目录
-./hvigorw assembleHar --mode module -p module=qx_hybrid@default -p product=default
-# 产物同上:qx_hybrid/build/default/outputs/default/qx-hybrid.har
+# 在工程根目录执行。请先将 DevEco Studio 的 tools/hvigor/bin 加入 PATH。
+hvigorw assembleHar --mode module -p module=qx_hybrid@default -p product=default -p buildMode=release
+# 产物同上:qx_hybrid/build/default/outputs/default/qx_hybrid.har
 ```
 
-> 版本号来自 `qx_hybrid/oh-package.json5` 的 `version`(当前 `0.1.10`)。每次发布前记得升版本。
+> 版本号来自 `qx_hybrid/oh-package.json5` 的 `version`。发版前运行 `node --test tests/bridge-compat.test.cjs`，并核对 HAR 内的 `BuildProfile.ets` 为 release 且 `DEBUG = false`。
 
 ---
 
@@ -35,14 +35,14 @@
 
 适合还没搭私服、先联调的场景。像给对方一个 aar。
 
-**你做的:** 把 `qx-hybrid.har` 发给对方。
+交付 `qx_hybrid.har` 及其 SHA-256。旧工程若已使用 `qx-hybrid.har` 作为文件名，可保留原名和依赖路径。
 
 **对方做的:**
-1. 把文件放到工程里,例如 `entry/libs/qx-hybrid.har`。
+1. 把文件放到工程里,例如 `entry/libs/qx_hybrid.har`。
 2. 在 `entry/oh-package.json5` 加依赖:
    ```json5
    "dependencies": {
-     "qx-hybrid": "file:./libs/qx-hybrid.har"
+     "qx-hybrid": "file:./libs/qx_hybrid.har"
    }
    ```
 3. 执行 `ohpm install`,然后正常 `import { QXWebView } from 'qx-hybrid'`。
@@ -77,9 +77,9 @@ ohpm config set auth_token <token>
 
 ### 3.4 发布
 ```bash
-ohpm publish qx_hybrid/build/default/outputs/default/qx-hybrid.har
+ohpm publish qx_hybrid/build/default/outputs/default/qx_hybrid.har
 ```
-发布成功后,`qx-hybrid@0.1.10` 就在私有源可见了。
+发布成功后,`qx-hybrid@0.1.30` 就在私有源可见了。
 
 ### 3.5 对方如何引入
 1. 对方也把 registry 指向你的私有源(项目级 `.ohpmrc` 或全局):
@@ -90,7 +90,7 @@ ohpm publish qx_hybrid/build/default/outputs/default/qx-hybrid.har
 2. `oh-package.json5` 加依赖(带版本,支持 `^` / `~` 语义化):
    ```json5
    "dependencies": {
-     "qx-hybrid": "^0.1.10"
+     "qx-hybrid": "^0.1.30"
    }
    ```
 3. `ohpm install` → `import` 使用。
@@ -130,8 +130,8 @@ ohpm publish qx_hybrid/build/default/outputs/default/qx-hybrid.har
 
 | 目的 | 命令 |
 |---|---|
-| 打 HAR | `./hvigorw assembleHar --mode module -p module=qx_hybrid@default -p product=default` |
+| 打 HAR | `hvigorw assembleHar --mode module -p module=qx_hybrid@default -p product=default -p buildMode=release` |
 | 生成发布密钥 | `ohpm gen-keys` |
 | 配置私有源 | `ohpm config set registry <url>` |
-| 发布 | `ohpm publish path/to/qx-hybrid.har` |
+| 发布 | `ohpm publish path/to/qx_hybrid.har` |
 | 对方安装 | `ohpm install`(依赖写在 oh-package.json5) |

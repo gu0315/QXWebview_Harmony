@@ -6,6 +6,8 @@ Android、iOS、HarmonyOS 共用以下 5 个插件、14 个方法和 3 个事件
 
 在 `JDBridgeReady` 后调用 `QXBasePlugin.getSDKInfo`。新 SDK 返回 `apiLevel: 2`。逐项判断 `actions`，兼容不同版本的宿主。没有 Bridge、未实现 `getSDKInfo` 或没有目标方法时，保留页面原来的流程。不要因为新监听不可用而关闭已有蓝牙连接。
 
+Android 的 0.1.19 存在不同构建，不能只看版本号判断新能力。内置容器会注册全部插件。只注册部分插件的自定义容器可能返回完整的 SDK 方法清单，实际调用仍可能失败。H5 遇到插件或方法不存在时应继续原有流程。用户拒绝权限时，应尊重用户选择，避免重复申请。
+
 ```js
 function call(plugin, action, params = {}) {
   return new Promise((resolve, reject) => {
@@ -107,7 +109,7 @@ const updated = await call('QXPermissionPlugin', 'requestPermission', params)
 
 使用内置容器时由 SDK 处理页面清理。Android 自定义 `JDWebView` 的宿主需在 `WebViewClient.onPageStarted` 调用 `webView.resetPageCapabilities()` 以覆盖 H5 内部导航，销毁时调用 `webView.destroy()`。新版权限申请使用 SDK 内部的透明 Activity，旧蓝牙、扫码和定位仍走各自原有的权限申请路径。
 
-- Android 库声明普通权限 `ACCESS_NETWORK_STATE`。Android 10 及以上写入系统媒体库，旧系统弹出保存位置选择器。未增加存储权限。示例的默认版本保持原样。在 `chery_android` 下用 `./gradlew -I gradle/local-sdk.init.gradle :qx_hybrid:testDebugUnitTest :app:assembleDebug` 临时使用本地库。
+- Android 库声明普通权限 `ACCESS_NETWORK_STATE`。Android 10 及以上写入系统媒体库，旧系统弹出保存位置选择器。未增加存储权限。Android 示例默认使用 Maven 包。在 `chery_android` 下用 `./gradlew -I gradle/local-sdk.init.gradle :qx_hybrid:testDebugUnitTest :app:assembleDebug` 临时使用本地库。
 - iOS 按功能在宿主 Info.plist 配置 `NSCameraUsageDescription`、`NSLocationWhenInUseUsageDescription`、`NSBluetoothAlwaysUsageDescription`、`NSPhotoLibraryUsageDescription`。保存图片另需 `NSPhotoLibraryAddUsageDescription`，缺少时返回 1005。相册查询检查读写授权，新增图片单独申请写入。
 - HarmonyOS 宿主入口 module.json5 需声明 `ohos.permission.GET_NETWORK_INFO`。保留原容器启动时请求定位、蓝牙、相机的行为。保存图片通过系统弹窗确认。自定义承载页按原接入方式向 `QXWebViewController` 转发 `onPageShow` 和 `onPageHide`，使页面被遮挡时释放亮屏。
 - 三端的 `bridge_test.html` 有相同的新版接口检查和手动操作按钮。自动检查只验证无副作用的系统参数错误及可恢复的亮屏设置。系统分享、复制和图片保存需分别操作。前后台、网络、蓝牙开关可在开启监听后切换，再取消监听并重复切换。
