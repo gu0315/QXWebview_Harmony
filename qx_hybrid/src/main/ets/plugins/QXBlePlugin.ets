@@ -40,6 +40,9 @@ const STATE_CONNECTED: number = 2;
 /** Android Options.connectTimeout = 10000ms,这里保持相同的连接等待上限。 */
 const CONNECT_TIMEOUT_MS: number = 10000;
 
+/** MTU 协商的等待上限。真机约 1 秒内完成;H5 整个建连流程限时 12 秒,不能等太久。 */
+const MTU_TIMEOUT_MS: number = 5000;
+
 /** 鸿蒙侧 BLE 所需的运行时权限。对应 Android 的 BLUETOOTH_SCAN/BLUETOOTH_CONNECT。 */
 const BLE_PERMISSIONS: Array<Permissions> = ['ohos.permission.ACCESS_BLUETOOTH'];
 
@@ -182,6 +185,23 @@ class PendingConnect {
   }
 }
 
+/** 一次 MTU 请求的调用方。 */
+interface MtuWaiter {
+  callback: BridgeCallback;
+  requestedMtu: number;
+}
+
+/** 某台设备在途的 MTU 协商(等待 BLEMtuChange 回调)。 */
+class PendingMtu {
+  waiters: MtuWaiter[];
+  timer: number;
+
+  constructor(waiter: MtuWaiter, timer: number) {
+    this.waiters = [waiter];
+    this.timer = timer;
+  }
+}
+
 export class QXBlePlugin extends BasePlugin {
   static readonly NAME: string = 'QXBlePlugin';
   readonly name: string = QXBlePlugin.NAME;
@@ -199,6 +219,7 @@ export class QXBlePlugin extends BasePlugin {
   private gattClients: Map<string, ble.GattClientDevice> = new Map();
   private connected: Set<string> = new Set();
   private pendingConnects: Map<string, PendingConnect> = new Map();
+  private pendingMtus: Map<string, PendingMtu> = new Map();
   /** 已订阅通知的特征,用于 getBLEDeviceCharacteristics 的 isNotifying 字段。 */
   private notifying: Set<string> = new Set();
   /**
@@ -754,6 +775,9 @@ export class QXBlePlugin extends BasePlugin {
         client.on('BLEConnectionStateChange', (state: ble.BLEConnectionChangeState) => {
           this.onConnectionStateChange(state, name);
         });
+        client.on('BLEMtuChange', (mtu: number) => {
+          this.settleMtu(deviceId, mtu);
+        });
       }
       // 超时兜底:到点仍未连上就按 Android 的连接超时回错,避免 H5 永久 pending。
       const timer: number = setTimeout(() => {
@@ -783,6 +807,7 @@ export class QXBlePlugin extends BasePlugin {
       this.connected.delete(deviceId);
       // 链路没了,在途的写不可能再完成,丢掉队尾避免后续新连接被旧 Promise 卡住。
       this.writeQueues.delete(deviceId);
+      this.failPendingMtu(deviceId);
     }
 
     const ev: ConnChangeEvent = {
@@ -833,6 +858,7 @@ export class QXBlePlugin extends BasePlugin {
       this.connected.delete(deviceId);
       this.writeQueues.delete(deviceId);
       this.clearPending(deviceId);
+      this.failPendingMtu(deviceId);
       this.ok(callback, undefined, '已断开连接');
     } catch (err) {
       this.fail(callback, QXBleErrorCode.SYSTEM_ERROR, `断开失败: ${(err as BusinessError).message}`);
@@ -1062,22 +1088,65 @@ export class QXBlePlugin extends BasePlugin {
       });
   }
 
+  /**
+   * 请求 MTU。与 Android onMtuChanged 语义一致:**协商真正完成后**才回成功。
+   *
+   * 鸿蒙的 setBLEMtuSize 发出请求就返回,而 GATT 同一时刻只能处理一条指令。协商没完成时
+   * 去查服务会被系统拒绝(already has a pending command),getServices 空等 10 秒后返回
+   * 0 个服务;期间主线程再调 setBLEMtuSize / disconnect 还会卡死。所以要等 BLEMtuChange。
+   */
   private requestMtu(params: object | undefined, callback: BridgeCallback): void {
-    const deviceId: string = (this.str(params, 'deviceId') ?? '').trim();
+    const deviceId: string = this.str(params, 'deviceId') ?? '';
     // Android 默认 255,保持一致。
     const requestedMtu: number = this.numLoose(params, 'mtu') ?? 255;
     const client: ble.GattClientDevice | undefined = this.clientOf(params, callback);
     if (!client) {
       return;
     }
+    const waiter: MtuWaiter = { callback: callback, requestedMtu: requestedMtu };
+    const pending: PendingMtu | undefined = this.pendingMtus.get(deviceId);
+    if (pending) {
+      // 上一次协商还没完成,不能再发,等同一个结果。
+      pending.waiters.push(waiter);
+      return;
+    }
+    const timer: number = setTimeout(() => {
+      this.settleMtu(deviceId);
+    }, MTU_TIMEOUT_MS);
+    this.pendingMtus.set(deviceId, new PendingMtu(waiter, timer));
     try {
       client.setBLEMtuSize(requestedMtu);
-      // 鸿蒙的 setBLEMtuSize 无协商结果回调,actualMtu 以请求值上报。
-      const r: MtuResult = { deviceId: deviceId, requestedMtu: requestedMtu, actualMtu: requestedMtu };
-      this.ok(callback, r, `MTU协商成功，实际大小: ${requestedMtu}字节`);
     } catch (err) {
+      this.takePendingMtu(deviceId);
       this.fail(callback, QXBleErrorCode.UNKNOWN_ERROR, `MTU请求异常: ${(err as BusinessError).message}`);
     }
+  }
+
+  /** 取出并清掉在途的 MTU 协商,返回等待结果的调用方。 */
+  private takePendingMtu(deviceId: string): MtuWaiter[] {
+    const pending: PendingMtu | undefined = this.pendingMtus.get(deviceId);
+    if (!pending) {
+      return [];
+    }
+    clearTimeout(pending.timer);
+    this.pendingMtus.delete(deviceId);
+    return pending.waiters;
+  }
+
+  /** MTU 协商结束。actualMtu 为空表示超时仍没等到结果,按请求值上报,不阻断 H5 后续流程。 */
+  private settleMtu(deviceId: string, actualMtu?: number): void {
+    this.takePendingMtu(deviceId).forEach((w: MtuWaiter) => {
+      const mtu: number = actualMtu ?? w.requestedMtu;
+      const r: MtuResult = { deviceId: deviceId.trim(), requestedMtu: w.requestedMtu, actualMtu: mtu };
+      this.ok(w.callback, r, actualMtu === undefined ? 'MTU请求已发送，未收到协商结果' : `MTU协商成功，实际大小: ${mtu}字节`);
+    });
+  }
+
+  /** 链路断开后协商不会再有结果,直接回错,避免 H5 等到超时。 */
+  private failPendingMtu(deviceId: string): void {
+    this.takePendingMtu(deviceId).forEach((w: MtuWaiter) => {
+      this.fail(w.callback, QXBleErrorCode.NO_CONNECTION, 'MTU协商失败: 设备已断开');
+    });
   }
 
   private clientOf(params: object | undefined, callback: BridgeCallback): ble.GattClientDevice | undefined {

@@ -180,7 +180,7 @@ window.XWebView._callNative(JSON.stringify({ plugin: '_jdbridge', action: '_jsIn
 | `getBLEDeviceCharacteristics` | `{characteristics:[{serviceId, characteristicId, properties[], isNotifying}]}`(遍历全部服务,不按 serviceId 过滤) |
 | `writeBLECharacteristicValue` | `{characteristicId, value(大写HEX)}` |
 | `notifyBLECharacteristicValueChange` | `{deviceId, serviceId, characteristicId, enabled}` |
-| `requestBLEMtu` | `{deviceId, requestedMtu, actualMtu}` |
+| `requestBLEMtu` | `{deviceId, requestedMtu, actualMtu}`(**协商完成后**才回,超时 5s 仍回成功,`actualMtu` 按请求值上报) |
 | `checkBluetoothPermission` | `{authorization(0/1/2), authorizationDesc, isAuthorized, isDenied, isNotDetermined, isSupported, grantedPermissions[], deniedPermissions[]}` |
 
 > 注意:只有 `QXBlePlugin` 用此信封;`QXBasePlugin` / `QXLifecyclePlugin` / `QXHostBridgePlugin` 直接返回结果对象。
