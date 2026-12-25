@@ -147,6 +147,18 @@
         <button class="alt" onclick="openPayment()">打开支付</button>
         <button class="alt" onclick="openFRConfirmPay()">FR确认支付</button>
         <button class="alt" onclick="runProgressTests()">宿主进度回调</button>
+        <button class="alt" onclick="runCapabilityTests()">检查新版接口（不申请权限）</button>
+        <button onclick="watchChanges(true)">监听网络、前后台和蓝牙</button>
+        <button onclick="watchChanges(false)">取消全部新监听</button>
+        <button onclick="requestAccess('camera')">申请相机权限</button>
+        <button onclick="requestAccess('location')">申请定位权限</button>
+        <button onclick="requestAccess('bluetooth')">申请蓝牙权限</button>
+        <button onclick="requestAccess('album')">申请相册权限</button>
+        <button onclick="systemAction('setClipboardData', {data:'QX-2026'})">复制测试订单号</button>
+        <button onclick="systemAction('share', {text:'QX Bridge 分享测试'})">系统分享</button>
+        <button onclick="saveSample()">保存测试图片</button>
+        <button onclick="systemAction('setKeepScreenOn', {keepScreenOn:true})">保持亮屏</button>
+        <button onclick="systemAction('setKeepScreenOn', {keepScreenOn:false})">恢复亮屏设置</button>
         <button class="danger" onclick="clearLog()">清空日志</button>
       </div>
       <div class="status">
@@ -284,6 +296,239 @@
       });
     }
 
+    function requestAccess(permission) {
+      runAction('申请 ' + permission, () => testAction('QXPermissionPlugin', 'requestPermission', { permission }));
+    }
+
+    function systemAction(action, params) {
+      runAction(action, () => testAction('QXSystemPlugin', action, params));
+    }
+
+    async function testAction(plugin, action, params) {
+      try {
+        const result = await callNative(plugin, action, params);
+        await callNative('QXHostBridgePlugin', 'demoReport', { action, result }).catch(() => {});
+        return result;
+      } catch (error) {
+        await callNative('QXHostBridgePlugin', 'demoReport', { action, error }).catch(() => {});
+        throw error;
+      }
+    }
+
+    function saveSample() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 400;
+      canvas.height = 120;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#0f766e';
+      ctx.fillRect(0, 0, 400, 120);
+      ctx.fillStyle = 'white';
+      ctx.font = '28px sans-serif';
+      ctx.fillText('QX Bridge  ·  2026', 64, 72);
+      systemAction('saveImageToAlbum', { base64: canvas.toDataURL('image/png') });
+    }
+
+    async function watchChanges(enabled) {
+      const channels = [
+        ['QXAppStatePlugin', 'AppState'],
+        ['QXNetworkPlugin', 'NetworkStatus'],
+        ['QXBluetoothStatePlugin', 'BluetoothAdapterState']
+      ];
+      for (const [plugin, topic] of channels) {
+        const action = (enabled ? 'subscribe' : 'unsubscribe') + topic;
+        await runAction(action, async () => {
+          if (enabled) {
+            JDBridge.registerPlugin(plugin, (event, done) => {
+              if (typeof done === 'function') done();
+              writeLog(event.eventName, event);
+              callNative('QXHostBridgePlugin', 'demoReport', event).catch(() => {});
+            });
+          }
+          const result = await callNative(plugin, action);
+          if (!enabled && typeof JDBridge.unregisterPlugin === 'function') JDBridge.unregisterPlugin(plugin);
+          return result;
+        });
+      }
+    }
+
+    // 自动检查不申请未授权的权限，不扫描或连接设备。
+    async function runCapabilityTests() {
+      const report = { test: 'capabilities', pass: false };
+      function expect(ok, label) {
+        if (!ok) throw new Error(label);
+      }
+      function fields(value, names) {
+        expect(value && Object.keys(value).sort().join() === names.split(' ').sort().join(),
+          names + ' 字段不匹配 ' + JSON.stringify(value));
+      }
+      async function call(plugin, action, params) {
+        let timer;
+        try {
+          return await Promise.race([callNative(plugin, action, params), new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(action + ' 超时')), 8000);
+          })]);
+        } finally { clearTimeout(timer); }
+      }
+      try {
+        const info = await call('QXBasePlugin', 'getSDKInfo');
+        report.apiLevel = info.apiLevel;
+        expect(info.apiLevel >= 2, '需要 apiLevel 2');
+        const required = {
+          QXBasePlugin: 'scanQRCode goBack closeWebView getDeviceInfo location downloadAndOpenFile openMap setNavigationBarStyle openWebView closeWithResult openUrl chooseImage setWebCacheToken setStorage getStorage removeStorage clearStorage notifyFirstRender getSDKInfo getSafeAreaInsets canOpenUrl',
+          QXLifecyclePlugin: 'subscribePageLifecycle unsubscribePageLifecycle getPageLifecycleState',
+          QXHostBridgePlugin: 'openPage',
+          QXBlePlugin: 'openBluetoothAdapter closeBluetoothAdapter startBluetoothDevicesDiscovery stopBluetoothDevicesDiscovery getBluetoothDevices createBLEConnection closeBLEConnection getBLEDeviceServices getBLEDeviceCharacteristics writeBLECharacteristicValue notifyBLECharacteristicValueChange checkBluetoothPermission requestBluetoothPermission getBluetoothAdapterState',
+          QXNetworkPlugin: 'getNetworkStatus subscribeNetworkStatus unsubscribeNetworkStatus',
+          QXBluetoothStatePlugin: 'subscribeBluetoothAdapterState unsubscribeBluetoothAdapterState',
+          QXPermissionPlugin: 'checkPermission requestPermission',
+          QXAppStatePlugin: 'getAppState subscribeAppState unsubscribeAppState',
+          QXSystemPlugin: 'setClipboardData share saveImageToAlbum setKeepScreenOn'
+        };
+        for (const plugin of Object.keys(required)) {
+          for (const action of required[plugin].split(' ')) {
+            expect((info.actions[plugin] || []).includes(action), plugin + '.' + action);
+          }
+        }
+        const platformAction = String(info.platform).toLowerCase() === 'ios' ? 'openAppSettings' : 'requestBLEMtu';
+        expect(info.actions.QXBlePlugin.includes(platformAction), '旧蓝牙接口缺失 ' + platformAction);
+        for (const plugin of ['QXNetworkPlugin', 'QXBluetoothStatePlugin', 'QXPermissionPlugin',
+          'QXAppStatePlugin', 'QXSystemPlugin']) {
+          const status = await new Promise(resolve => {
+            const timer = setTimeout(() => resolve('timeout'), 3000);
+            JDBridge.callNative(plugin, {
+              action: 'unknownActionForTest', params: {},
+              success: () => { clearTimeout(timer); resolve('0'); },
+              error: (_, response) => { clearTimeout(timer); resolve(String(response && response.status)); }
+            });
+          });
+          expect(status === '-2', plugin + ' 未知方法返回 ' + status);
+        }
+        report.unknownAction = true;
+        const net = 'QXNetworkPlugin';
+        function checkNetwork(s) {
+          fields(s, 'isConnected networkType');
+          expect(['none', 'wifi', 'cellular', 'ethernet', 'other'].includes(s.networkType) &&
+            s.isConnected === (s.networkType !== 'none'), '网络类型或连接状态错误');
+        }
+        checkNetwork(await call(net, 'getNetworkStatus'));
+        for (let i = 0; i < 2; i++) {
+          const sub = await call(net, 'subscribeNetworkStatus');
+          fields(sub, 'state subscribed');
+          expect(sub.subscribed === true, '网络订阅失败');
+          checkNetwork(sub.state);
+        }
+        for (let i = 0; i < 2; i++) {
+          const off = await call(net, 'unsubscribeNetworkStatus');
+          fields(off, 'subscribed');
+          expect(off.subscribed === false, '取消网络订阅失败');
+        }
+        report.network = true;
+        const bt = 'QXBluetoothStatePlugin';
+        async function legacyAdapter() {
+          const res = await call('QXBlePlugin', 'getBluetoothAdapterState').catch(e => e);
+          expect(typeof res.code === 'number' && typeof res.message === 'string', '旧蓝牙状态回包');
+          return JSON.stringify([res.code, Object.keys(res).sort(), Object.keys(res.data || {}).sort()]);
+        }
+        const before = await legacyAdapter();
+        const oldBle = await call('QXBlePlugin', 'checkBluetoothPermission');
+        expect(oldBle.code === 0 && typeof oldBle.data.isAuthorized === 'boolean', '旧蓝牙权限回包');
+        try {
+          for (let i = 0; i < 2; i++) {
+            const sub = await call(bt, 'subscribeBluetoothAdapterState');
+            fields(sub, 'state subscribed');
+            fields(sub.state, 'available state');
+            expect(sub.subscribed === true && ['on', 'off', 'unknown', 'unsupported'].includes(sub.state.state)
+              && sub.state.available === (sub.state.state === 'on'), '蓝牙状态错误');
+          }
+          report.adapter = 'subscribed';
+        } catch (err) {
+          fields(err, 'code message success');
+          expect(err.code === 1001 && err.success === false && !oldBle.data.isAuthorized, '蓝牙未授权处理错误');
+          report.adapter = 'permissionRequired';
+        } finally {
+          const during = await legacyAdapter().catch(() => null);
+          for (let i = 0; i < 2; i++) {
+            const off = await call(bt, 'unsubscribeBluetoothAdapterState');
+            fields(off, 'subscribed');
+            expect(off.subscribed === false, '取消蓝牙订阅失败');
+          }
+          expect(before === during && before === await legacyAdapter(), '旧蓝牙状态码或返回字段发生变化');
+        }
+        const after = await call('QXBlePlugin', 'checkBluetoothPermission');
+        expect(after.code === 0 && after.data.isAuthorized === oldBle.data.isAuthorized, '旧蓝牙授权状态被改变');
+        const perms = 'QXPermissionPlugin';
+        for (const permission of ['camera', 'location', 'album', 'bluetooth']) {
+          const res = await call(perms, 'checkPermission', { permission });
+          fields(res, 'permission status granted serviceStatus');
+          expect(res.permission === permission &&
+            ['authorized', 'limited', 'notDetermined', 'denied', 'restricted', 'unsupported', 'notRequired', 'unknown'].includes(res.status) &&
+            res.granted === ['authorized', 'limited', 'notRequired'].includes(res.status) &&
+            ['enabled', 'disabled', 'notApplicable', 'unknown'].includes(res.serviceStatus), permission + ' 权限字段错误');
+          report[permission] = res.status;
+          if (res.granted) {
+            const again = await call(perms, 'requestPermission', { permission });
+            fields(again, 'permission status granted serviceStatus');
+            expect(again.permission === permission && again.granted === true, '重复授权');
+          }
+        }
+        for (const action of ['checkPermission', 'requestPermission']) {
+          const invalid = await call(perms, action, { permission: 'invalid' }).then(() => null, e => e);
+          fields(invalid, 'code message success');
+          expect(invalid.code === 1000 && invalid.success === false && typeof invalid.message === 'string', '非法权限参数');
+        }
+        report.permissions = true;
+        expect(before === await legacyAdapter(), '通用权限查询影响了旧蓝牙');
+        report.legacyBluetooth = true;
+        const app = 'QXAppStatePlugin';
+        function checkState(s) {
+          fields(s, 'state isForeground');
+          expect(['foreground', 'background'].includes(s.state) &&
+            s.isForeground === (s.state === 'foreground'), '前后台状态不一致');
+        }
+        const initial = await call(app, 'getAppState');
+        checkState(initial);
+        report.initialState = initial.state;
+        if (document.visibilityState === 'visible' && document.hasFocus()) {
+          expect(initial.isForeground, '聚焦中的应用应为前台');
+        }
+        for (let i = 0; i < 2; i++) {
+          const sub = await call(app, 'subscribeAppState');
+          fields(sub, 'subscribed state');
+          expect(sub.subscribed === true, '订阅 App 状态失败');
+          checkState(sub.state);
+        }
+        for (let i = 0; i < 2; i++) {
+          const off = await call(app, 'unsubscribeAppState');
+          fields(off, 'subscribed');
+          expect(off.subscribed === false, '取消 App 状态订阅失败');
+        }
+        const page = await call('QXLifecyclePlugin', 'getPageLifecycleState');
+        expect(page.eventName === 'onPageLifecycle' && typeof page.isForeground === 'boolean', '原页面生命周期回包');
+        report.appState = true;
+        const system = 'QXSystemPlugin';
+        for (const [action, params] of [
+          ['setClipboardData', { data: 123 }], ['share', { text: ' ' }],
+          ['saveImageToAlbum', { base64: 'aGVsbG8=' }], ['setKeepScreenOn', { keepScreenOn: 1 }]
+        ]) {
+          const invalid = await call(system, action, params).then(() => null, e => e);
+          fields(invalid, 'code message success');
+          expect(invalid.code === 1000 && invalid.success === false, action + ' 无效参数处理错误');
+        }
+        for (const keepScreenOn of [true, true, false]) {
+          const result = await call(system, 'setKeepScreenOn', { keepScreenOn });
+          fields(result, 'success');
+          expect(result.success === true, '亮屏设置失败');
+        }
+        report.system = true;
+        report.pass = true;
+      } catch (error) {
+        report.failure = error.message || String(error);
+      }
+      writeLog('新版接口检查', report);
+      await callNative('QXHostBridgePlugin', 'demoReport', report).catch(() => {});
+      return report.pass;
+    }
+
     async function runProgressTests() {
       if (!bridgeReady()) {
         writeLog('进度回调测试', 'JDBridge 不可用');
@@ -357,6 +602,7 @@
         }
         await wait(500);
         runProgressTests();
+        if (await runCapabilityTests()) await watchChanges(true);
       })();
     }
   </script>

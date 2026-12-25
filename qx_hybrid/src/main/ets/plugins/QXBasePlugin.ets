@@ -42,10 +42,16 @@ import { HAR_VERSION } from '../../../../BuildProfile';
  * 能力级别:H5 用来判断可用的新能力。1 = getSDKInfo / getSafeAreaInsets / canOpenUrl / closeWebView(三端一致)。
  * 旧版 SDK 没有 getSDKInfo,调用返回 action not found,H5 据此视为 apiLevel 0。
  */
-const QX_API_LEVEL: number = 1;
+// 2 = 网络状态、权限管理、应用前后台、系统交互和独立蓝牙开关监听。
+const QX_API_LEVEL: number = 2;
 
 /** 各插件支持的 action(与各插件 execute 的分支保持同步) */
 const QX_SUPPORTED_ACTIONS: Record<string, string[]> = {
+  'QXNetworkPlugin': ['getNetworkStatus', 'subscribeNetworkStatus', 'unsubscribeNetworkStatus'],
+  'QXPermissionPlugin': ['checkPermission', 'requestPermission'],
+  'QXAppStatePlugin': ['getAppState', 'subscribeAppState', 'unsubscribeAppState'],
+  'QXSystemPlugin': ['setClipboardData', 'share', 'saveImageToAlbum', 'setKeepScreenOn'],
+  'QXBluetoothStatePlugin': ['subscribeBluetoothAdapterState', 'unsubscribeBluetoothAdapterState'],
   'QXBasePlugin': [
     'scanQRCode', 'goBack', 'closeWebView', 'getDeviceInfo', 'location', 'downloadAndOpenFile', 'openMap',
     'setNavigationBarStyle', 'openWebView', 'closeWithResult', 'openUrl', 'openSetting', 'chooseImage',

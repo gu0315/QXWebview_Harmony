@@ -26,6 +26,11 @@ export class QXWebViewController {
   private lifecycle: QXLifecyclePlugin | null = null;
   private host: BridgeHost | null = null;
   private portraitLock: QXPortraitLock | null = null;
+  private visibilityHandler: ((visible: boolean) => void) | null = null;
+
+  setVisibilityHandler(handler: ((visible: boolean) => void) | null): void {
+    this.visibilityHandler = handler;
+  }
 
   /** 由 QXWebView 在 aboutToAppear 时调用,集成方无需关心。 */
   attach(lifecycle: QXLifecyclePlugin, host: BridgeHost, portraitLock: QXPortraitLock): void {
@@ -36,6 +41,7 @@ export class QXWebViewController {
 
   /** 承载页面 onPageShow 时调用。 */
   onPageShow(): void {
+    this.visibilityHandler?.(true);
     this.portraitLock?.acquire();
     this.lifecycle?.notifyState('pageWillShow', 'onPageShow');
     this.lifecycle?.notifyState('pageShow', 'onPageShow');
@@ -43,6 +49,7 @@ export class QXWebViewController {
 
   /** 承载页面 onPageHide 时调用。 */
   onPageHide(): void {
+    this.visibilityHandler?.(false);
     this.lifecycle?.notifyState('pageWillHide', 'onPageHide');
     this.lifecycle?.notifyState('pageHide', 'onPageHide');
     // 被宿主原生页遮住时恢复宿主方向,回到 H5 时 onPageShow 再锁竖屏。

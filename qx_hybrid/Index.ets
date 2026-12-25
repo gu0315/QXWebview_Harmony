@@ -32,6 +32,11 @@ export { PageResultCenter } from './src/main/ets/bridge/PageResultCenter';
 
 // 插件(如需单独复用)
 export { QXBasePlugin } from './src/main/ets/plugins/QXBasePlugin';
+export { QXNetworkPlugin } from './src/main/ets/plugins/QXNetworkPlugin';
+export { QXBluetoothStatePlugin } from './src/main/ets/plugins/QXBluetoothStatePlugin';
+export { QXPermissionPlugin } from './src/main/ets/plugins/QXPermissionPlugin';
+export { QXAppStatePlugin } from './src/main/ets/plugins/QXAppStatePlugin';
+export { QXSystemPlugin } from './src/main/ets/plugins/QXSystemPlugin';
 export { QXBlePlugin } from './src/main/ets/plugins/QXBlePlugin';
 export { QXBLEventType, QXBleErrorCode, bleErrorMessage } from './src/main/ets/plugins/QXBleDefine';
 export { QXLifecyclePlugin, PageLifecycleType, PageLifecycleState } from './src/main/ets/plugins/QXLifecyclePlugin';

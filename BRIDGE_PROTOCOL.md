@@ -68,6 +68,27 @@ state 结构:`{eventName, type, nativeType, timestamp, url, isForeground}`
 ### SystemInfoHandler
 `getSystemInfo`, `getDeviceInfo`
 
+## 3a. apiLevel 2 新增能力
+
+三端都可用 `QXBasePlugin.getSDKInfo` 读取 `actions[插件名]`。先确认方法存在，旧版不支持时沿用旧流程。事件接收方用对应的新插件名注册，保留原 `QXBlePlugin` 和 `QXLifecyclePlugin` 的 JS 处理函数。
+
+| 插件 | action | 成功返回 |
+|---|---|---|
+| `QXNetworkPlugin` | `getNetworkStatus` | `{isConnected, networkType}` |
+| `QXNetworkPlugin` | `subscribeNetworkStatus` / `unsubscribeNetworkStatus` | 订阅 / 取消 |
+| `QXBluetoothStatePlugin` | `subscribeBluetoothAdapterState` / `unsubscribeBluetoothAdapterState` | 订阅 / 取消，快照为 `{available, state}` |
+| `QXPermissionPlugin` | `checkPermission` / `requestPermission` | `{permission, status, granted, serviceStatus}` |
+| `QXAppStatePlugin` | `getAppState` | `{isForeground, state}` |
+| `QXAppStatePlugin` | `subscribeAppState` / `unsubscribeAppState` | 订阅 / 取消 |
+| `QXSystemPlugin` | `setClipboardData({data})` / `share({text, title?})` / `saveImageToAlbum({base64})` / `setKeepScreenOn({keepScreenOn})` | `{success:true}` |
+
+- 订阅返回 `{subscribed:true, state:快照}`，取消返回 `{subscribed:false}`。按 WebView 页面去重，事件直接在快照上附加 `eventName`。进入新网页需要重新订阅。
+- 网络表示系统默认网络，`networkType` 可为 `wifi`、`cellular`、`ethernet`、`other`、`none`。鸿蒙宿主需声明 `ohos.permission.GET_NETWORK_INFO`。
+- 蓝牙开关 `state` 可为 `on`、`off`、`unknown`、`unsupported`。缺权限时返回错误 1001，监听不会发起授权。App 状态取 `foreground` 或 `background`。
+- 权限参数 `{permission}` 支持 `camera`、`location`、`album`、`bluetooth`。状态 `authorized`、`limited`、`notRequired` 对应 `granted:true`，其余为 `notDetermined`、`denied`、`restricted`、`unsupported`、`unknown`。系统服务状态取 `enabled`、`disabled`、`unknown`、`notApplicable`。用户拒绝也返回状态对象。
+- 复制与分享接收非空文本，分享成功表示已发起系统分享。保存图片支持 PNG、JPEG 的 Base64 或 data URI，解码后上限 5 MiB。亮屏参数是布尔值，页面隐藏或释放时恢复宿主设置。
+- 新接口错误字段是 `{code, message, success:false}`，错误码见下表。原 BLE 接口继续遵循 §4b。
+
 ## 3b. 非 BLE 插件的错误信封
 
 `QXBasePlugin` / `QXLifecyclePlugin` / `QXHostBridgePlugin` **成功时回裸结果对象**,
@@ -108,6 +129,9 @@ state 结构:`{eventName, type, nativeType, timestamp, url, isForeground}`
 | `QXBlePlugin` | `onBLEConnectionStateChange` | `{isConnected, deviceId, name}` |
 | `QXBlePlugin` | `onBLECharacteristicValueChange` | `{deviceId, value(大写HEX), characteristicId}` |
 | `QXLifecyclePlugin` | `onPageLifecycle` | `{type, nativeType, timestamp, url, isForeground}` |
+| `QXNetworkPlugin` | `onNetworkStatusChange` | `{isConnected, networkType}` |
+| `QXBluetoothStatePlugin` | `onBluetoothAdapterStateChange` | `{available, state}` |
+| `QXAppStatePlugin` | `onAppStateChange` | `{state, isForeground}` |
 
 > H5 动作调用形如:`typeof JDBridge!=='undefined' ? JDBridge.callNative("QXBlePlugin",{action,params,success,error}) : uni.*`。
 > 即:**动作走 `callNative`,事件走 `callJS`/`registerPlugin`**。

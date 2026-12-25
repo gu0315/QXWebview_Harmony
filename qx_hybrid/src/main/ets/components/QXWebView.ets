@@ -26,6 +26,11 @@ import { QXWebDebug } from '../utils/WebDebug';
 import { QXUIContextHolder } from '../utils/UIContextHolder';
 import { QXPortraitLock } from '../utils/PortraitLock';
 import { QXBasePlugin } from '../plugins/QXBasePlugin';
+import { QXNetworkPlugin } from '../plugins/QXNetworkPlugin';
+import { QXPermissionPlugin } from '../plugins/QXPermissionPlugin';
+import { QXAppStatePlugin } from '../plugins/QXAppStatePlugin';
+import { QXSystemPlugin } from '../plugins/QXSystemPlugin';
+import { QXBluetoothStatePlugin } from '../plugins/QXBluetoothStatePlugin';
 import { QXBlePlugin } from '../plugins/QXBlePlugin';
 import { QXLifecyclePlugin } from '../plugins/QXLifecyclePlugin';
 import { SystemInfoPlugin } from '../plugins/SystemInfoPlugin';
@@ -98,6 +103,11 @@ export struct QXWebView {
 
   private controller: webview.WebviewController = new webview.WebviewController();
   private bridge: JDBridge | null = null;
+  private networkPlugin: QXNetworkPlugin = new QXNetworkPlugin();
+  private permissionPlugin: QXPermissionPlugin | null = null;
+  private appStatePlugin: QXAppStatePlugin | null = null;
+  private systemPlugin: QXSystemPlugin | null = null;
+  private bluetoothStatePlugin: QXBluetoothStatePlugin | null = null;
   private lifecyclePlugin: QXLifecyclePlugin = new QXLifecyclePlugin();
   private storage: StorageUtil = new StorageUtil();
   private abilityContext: common.UIAbilityContext | null = null;
@@ -156,6 +166,16 @@ export struct QXWebView {
       basePlugin.setScanHandler(this.scanHandler);
     }
     bridge.registerPlugin(basePlugin);
+    bridge.registerPlugin(this.networkPlugin);
+    this.permissionPlugin = new QXPermissionPlugin(context);
+    bridge.registerPlugin(this.permissionPlugin);
+    this.appStatePlugin = new QXAppStatePlugin(context);
+    bridge.registerPlugin(this.appStatePlugin);
+    this.systemPlugin = new QXSystemPlugin(context, this.getUIContext());
+    bridge.registerPlugin(this.systemPlugin);
+    this.webController?.setVisibilityHandler((visible: boolean) => this.systemPlugin?.setVisible(visible));
+    this.bluetoothStatePlugin = new QXBluetoothStatePlugin(context);
+    bridge.registerPlugin(this.bluetoothStatePlugin);
     bridge.registerPlugin(new QXBlePlugin(context, this.storage));
     bridge.registerPlugin(this.lifecyclePlugin);
     bridge.registerPlugin(new SystemInfoPlugin(context));
@@ -226,7 +246,9 @@ export struct QXWebView {
     ];
     try {
       const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
-      atManager.requestPermissionsFromUser(context, perms).catch(() => {
+      atManager.requestPermissionsFromUser(context, perms).then(() => {
+        QXPermissionPlugin.recordRequest(perms);
+      }).catch(() => {
         // 用户拒绝或申请异常:忽略,由各功能被调用时再自行处理失败。
       });
     } catch (e) {
@@ -235,6 +257,7 @@ export struct QXWebView {
   }
 
   aboutToDisappear(): void {
+    this.webController?.setVisibilityHandler(null);
     // 注销安全区监听,避免页面销毁后回调悬挂。
     if (this.immersiveWindow && this.avoidAreaListener) {
       try {
@@ -272,6 +295,10 @@ export struct QXWebView {
       return false;
     }
     const lower: string = url.toLowerCase();
+    // 宿主显式指定的本地 rawfile 入口交由 ArkWeb 加载，其他自定义 scheme 仍走原有处理。
+    if (lower.startsWith('resource://rawfile/') && url.split('#')[0] === this.url.split('#')[0]) {
+      return false;
+    }
     if (lower.startsWith('http://') || lower.startsWith('https://') ||
       lower.startsWith('about:') || lower.startsWith('data:') ||
       lower.startsWith('blob:') || lower.startsWith('javascript:')) {
@@ -334,6 +361,11 @@ export struct QXWebView {
       .onPageBegin((event: OnPageBeginEvent) => {
         // 新页面开始加载:H5 侧 JDBridge 还没就绪,重新开启 callJS 入队,
         // 收到 _jsInit 后统一补发。对应 Android JDBridgeInstaller.loadUrl -> startQueueRequest。
+        this.networkPlugin.onDestroy();
+        this.permissionPlugin?.onDestroy();
+        this.appStatePlugin?.onDestroy();
+        this.systemPlugin?.onDestroy();
+        this.bluetoothStatePlugin?.onDestroy();
         this.bridge?.startQueueRequest();
         this.lifecyclePlugin.setUrl(event.url);
       })
