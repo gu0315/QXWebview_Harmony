@@ -12,6 +12,7 @@
  */
 
 import { router } from '@kit.ArkUI';
+import { PageResultCenter } from '../bridge/PageResultCenter';
 import { QXWebView } from '../components/QXWebView';
 import { QXWebViewController } from '../components/QXWebViewController';
 import { QXHostDelegate, OpenWebViewOptions, QXNavigationBarStyle,
@@ -48,7 +49,11 @@ class DefaultHostDelegate implements QXHostDelegate {
       url: options.url,
       pageId: options.forResult ? options.pageId : undefined
     };
-    router.pushNamedRoute({ name: QX_WEB_PAGE_ROUTE_NAME, params });
+    router.pushNamedRoute({ name: QX_WEB_PAGE_ROUTE_NAME, params }).catch(() => {
+      if (options.forResult) {
+        PageResultCenter.rejectOpen(options.pageId);
+      }
+    });
   }
 
   onSetNavigationBarStyle(style: QXNavigationBarStyle): void {

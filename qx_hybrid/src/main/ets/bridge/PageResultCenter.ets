@@ -6,6 +6,7 @@
  */
 
 import { BridgeCallback } from './BridgeTypes';
+import { QXBridgeError } from './QXBridgeError';
 
 interface CancelledResult {
   cancelled: boolean;
@@ -29,6 +30,16 @@ export class PageResultCenter {
   /** 不回调、仅丢弃(打开失败时清理)。 */
   static discard(id: string): void {
     PageResultCenter.callbacks.delete(id);
+  }
+
+  /** 路由异步失败时新页面不会创建，不能依赖新页销毁来结束等待。 */
+  static rejectOpen(id: string): void {
+    const cb: BridgeCallback | undefined = PageResultCenter.callbacks.get(id);
+    if (!cb) {
+      return;
+    }
+    PageResultCenter.callbacks.delete(id);
+    cb.onError(QXBridgeError.failure('打开 WebView 失败'));
   }
 
   /** 新页面主动回传。 */

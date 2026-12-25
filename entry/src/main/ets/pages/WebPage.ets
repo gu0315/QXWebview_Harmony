@@ -5,7 +5,7 @@
 
 import { router } from '@kit.ArkUI';
 import { QXWebView, QXWebViewController, QXHostDelegate, OpenWebViewOptions, QXNavigationBarStyle,
-  navigationBarStyleJsValue,
+  navigationBarStyleJsValue, PageResultCenter,
   QXHostBridgeDelegate, HostMethodResolve, HostMethodReject, HostMethodProgress } from 'qx-hybrid';
 import { FRConfirmPayResultCenter } from '../common/FRConfirmPayResultCenter';
 
@@ -103,7 +103,11 @@ class DemoHostDelegate implements QXHostDelegate {
       token: this.session.token,
       pageId: options.forResult ? options.pageId : undefined
     };
-    router.pushUrl({ url: 'pages/WebPage', params: next });
+    router.pushUrl({ url: 'pages/WebPage', params: next }).catch(() => {
+      if (options.forResult) {
+        PageResultCenter.rejectOpen(options.pageId);
+      }
+    });
   }
 
   onSetNavigationBarStyle(style: QXNavigationBarStyle): void {

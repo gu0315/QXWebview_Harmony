@@ -173,15 +173,13 @@ interface CharValueEvent {
   characteristicId: string;
 }
 
-/** 一次连接请求的在途状态(等待 BLEConnectionStateChange 回调)。 */
+/** 同一设备只发起一次 GATT 连接，保留等待本次结果的所有调用。 */
 class PendingConnect {
-  callback: BridgeCallback;
-  timer: number;
-  settled: boolean = false;
+  waiters: BridgeCallback[];
+  timer: number = -1;
 
-  constructor(callback: BridgeCallback, timer: number) {
-    this.callback = callback;
-    this.timer = timer;
+  constructor(callback: BridgeCallback) {
+    this.waiters = [callback];
   }
 }
 
@@ -480,6 +478,10 @@ export class QXBlePlugin extends BasePlugin {
         }
       });
       this.gattClients.clear();
+      // close 后系统不一定再通知断开，不能把未完成的协商带到下一次连接。
+      this.pendingConnects.forEach((_: PendingConnect, deviceId: string) => this.failPendingConnect(deviceId));
+      this.pendingMtus.forEach((_: PendingMtu, deviceId: string) => this.failPendingMtu(deviceId));
+      this.writeQueues.clear();
       this.connected.clear();
       this.notifying.clear();
       this.found.clear();
@@ -766,34 +768,43 @@ export class QXBlePlugin extends BasePlugin {
       this.ok(callback, already, '设备已连接');
       return;
     }
+    const pending: PendingConnect | undefined = this.pendingConnects.get(deviceId);
+    if (pending) {
+      pending.waiters.push(callback);
+      return;
+    }
 
+    const request: PendingConnect = new PendingConnect(callback);
+    this.pendingConnects.set(deviceId, request);
     try {
       let client: ble.GattClientDevice | undefined = this.gattClients.get(deviceId);
       if (!client) {
         client = ble.createGattClientDevice(deviceId);
-        this.gattClients.set(deviceId, client);
-        client.on('BLEConnectionStateChange', (state: ble.BLEConnectionChangeState) => {
-          this.onConnectionStateChange(state, name);
+        const source: ble.GattClientDevice = client;
+        this.gattClients.set(deviceId, source);
+        // 同一设备快速重连后，旧 GATT 的迟到事件不能结算新连接的请求。
+        source.on('BLEConnectionStateChange', (state: ble.BLEConnectionChangeState) => {
+          const current: ble.GattClientDevice | undefined = this.gattClients.get(deviceId);
+          // 主动关闭后系统可能才送达断开通知；没有新连接接手时仍按原协议通知 H5。
+          if (current === source || (!current && this.bridge && state.state === STATE_DISCONNECTED)) {
+            this.onConnectionStateChange(state, name);
+          }
         });
-        client.on('BLEMtuChange', (mtu: number) => {
-          this.settleMtu(deviceId, mtu);
+        source.on('BLEMtuChange', (mtu: number) => {
+          if (this.gattClients.get(deviceId) === source) {
+            this.settleMtu(deviceId, mtu);
+          }
         });
       }
       // 超时兜底:到点仍未连上就按 Android 的连接超时回错,避免 H5 永久 pending。
-      const timer: number = setTimeout(() => {
-        const pending: PendingConnect | undefined = this.pendingConnects.get(deviceId);
-        if (!pending || pending.settled) {
-          return;
+      request.timer = setTimeout(() => {
+        if (this.pendingConnects.get(deviceId) === request) {
+          this.failPendingConnect(deviceId, '设备连接超时');
         }
-        pending.settled = true;
-        this.pendingConnects.delete(deviceId);
-        this.fail(callback, QXBleErrorCode.CONNECT_TIMEOUT, '设备连接超时');
       }, CONNECT_TIMEOUT_MS);
-      this.pendingConnects.set(deviceId, new PendingConnect(callback, timer));
       client.connect();
     } catch (err) {
-      this.clearPending(deviceId);
-      this.fail(callback, QXBleErrorCode.CONNECTION_FAIL, `连接失败: ${(err as BusinessError).message}`);
+      this.failPendingConnect(deviceId, `连接失败: ${(err as BusinessError).message}`, QXBleErrorCode.CONNECTION_FAIL);
     }
   }
 
@@ -818,30 +829,27 @@ export class QXBlePlugin extends BasePlugin {
     };
     this.pushEvent(ev);
 
-    const pending: PendingConnect | undefined = this.pendingConnects.get(deviceId);
-    if (!pending || pending.settled) {
-      return;
-    }
     if (isConnected) {
-      pending.settled = true;
-      clearTimeout(pending.timer);
-      this.pendingConnects.delete(deviceId);
       const r: ConnectedResult = { deviceId: deviceId, name: name.length > 0 ? name : '未知设备' };
-      this.ok(pending.callback, r, '设备连接成功');
+      this.takePendingConnect(deviceId).forEach((cb: BridgeCallback) => this.ok(cb, r, '设备连接成功'));
     } else if (state.state === STATE_DISCONNECTED) {
-      pending.settled = true;
-      clearTimeout(pending.timer);
-      this.pendingConnects.delete(deviceId);
-      this.fail(pending.callback, QXBleErrorCode.CONNECT_TIMEOUT, '连接失败: 设备已断开');
+      this.failPendingConnect(deviceId);
     }
   }
 
-  private clearPending(deviceId: string): void {
+  private takePendingConnect(deviceId: string): BridgeCallback[] {
     const pending: PendingConnect | undefined = this.pendingConnects.get(deviceId);
-    if (pending) {
-      clearTimeout(pending.timer);
-      this.pendingConnects.delete(deviceId);
+    if (!pending) {
+      return [];
     }
+    clearTimeout(pending.timer);
+    this.pendingConnects.delete(deviceId);
+    return pending.waiters;
+  }
+
+  private failPendingConnect(deviceId: string, message: string = '连接失败: 设备已断开',
+    code: QXBleErrorCode = QXBleErrorCode.CONNECT_TIMEOUT): void {
+    this.takePendingConnect(deviceId).forEach((cb: BridgeCallback) => this.fail(cb, code, message));
   }
 
   private closeConnection(params: object | undefined, callback: BridgeCallback): void {
@@ -857,7 +865,7 @@ export class QXBlePlugin extends BasePlugin {
       this.gattClients.delete(deviceId);
       this.connected.delete(deviceId);
       this.writeQueues.delete(deviceId);
-      this.clearPending(deviceId);
+      this.failPendingConnect(deviceId);
       this.failPendingMtu(deviceId);
       this.ok(callback, undefined, '已断开连接');
     } catch (err) {
@@ -1052,6 +1060,9 @@ export class QXBlePlugin extends BasePlugin {
 
     // 桩上报特征值 -> onBLECharacteristicValueChange 事件。value 一律用大写 HEX(对齐 Android)。
     client.on('BLECharacteristicChange', (c: ble.BLECharacteristic) => {
+      if (this.gattClients.get(deviceId) !== client) {
+        return;
+      }
       const ev: CharValueEvent = {
         eventName: QXBLEventType.ON_BLE_CHARACTERISTIC_VALUE_CHANGE,
         deviceId: deviceId,
@@ -1163,7 +1174,11 @@ export class QXBlePlugin extends BasePlugin {
   }
 
   onDestroy(): void {
+    this.bridge = null;
     this.stopScanInternal();
+    this.pendingMtus.forEach((p: PendingMtu) => clearTimeout(p.timer));
+    this.pendingMtus.clear();
+    this.writeQueues.clear();
     this.pendingConnects.forEach((p: PendingConnect) => clearTimeout(p.timer));
     this.pendingConnects.clear();
     this.gattClients.forEach((c: ble.GattClientDevice) => {
