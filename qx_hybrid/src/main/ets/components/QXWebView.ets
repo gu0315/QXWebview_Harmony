@@ -30,6 +30,7 @@ import { QXNetworkPlugin } from '../plugins/QXNetworkPlugin';
 import { QXPermissionPlugin } from '../plugins/QXPermissionPlugin';
 import { QXAppStatePlugin } from '../plugins/QXAppStatePlugin';
 import { QXSystemPlugin } from '../plugins/QXSystemPlugin';
+import { QXContainerPlugin } from '../plugins/QXContainerPlugin';
 import { QXBluetoothStatePlugin } from '../plugins/QXBluetoothStatePlugin';
 import { QXBlePlugin } from '../plugins/QXBlePlugin';
 import { QXLifecyclePlugin } from '../plugins/QXLifecyclePlugin';
@@ -107,6 +108,7 @@ export struct QXWebView {
   private permissionPlugin: QXPermissionPlugin | null = null;
   private appStatePlugin: QXAppStatePlugin | null = null;
   private systemPlugin: QXSystemPlugin | null = null;
+  private containerPlugin: QXContainerPlugin | null = null;
   private bluetoothStatePlugin: QXBluetoothStatePlugin | null = null;
   private lifecyclePlugin: QXLifecyclePlugin = new QXLifecyclePlugin();
   private storage: StorageUtil = new StorageUtil();
@@ -173,7 +175,12 @@ export struct QXWebView {
     bridge.registerPlugin(this.appStatePlugin);
     this.systemPlugin = new QXSystemPlugin(context, this.getUIContext());
     bridge.registerPlugin(this.systemPlugin);
-    this.webController?.setVisibilityHandler((visible: boolean) => this.systemPlugin?.setVisible(visible));
+    this.containerPlugin = new QXContainerPlugin(this.getUIContext());
+    bridge.registerPlugin(this.containerPlugin);
+    this.webController?.setVisibilityHandler((visible: boolean) => {
+      this.systemPlugin?.setVisible(visible);
+      this.containerPlugin?.setVisible(visible);
+    });
     this.bluetoothStatePlugin = new QXBluetoothStatePlugin(context);
     bridge.registerPlugin(this.bluetoothStatePlugin);
     bridge.registerPlugin(new QXBlePlugin(context, this.storage));
@@ -365,6 +372,7 @@ export struct QXWebView {
         this.permissionPlugin?.onDestroy();
         this.appStatePlugin?.onDestroy();
         this.systemPlugin?.onDestroy();
+        this.containerPlugin?.onDestroy();
         this.bluetoothStatePlugin?.onDestroy();
         this.bridge?.startQueueRequest();
         this.lifecyclePlugin.setUrl(event.url);

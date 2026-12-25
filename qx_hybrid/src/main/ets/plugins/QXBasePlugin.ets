@@ -43,14 +43,21 @@ import { HAR_VERSION } from '../../../../BuildProfile';
  * 旧版 SDK 没有 getSDKInfo,调用返回 action not found,H5 据此视为 apiLevel 0。
  */
 // 2 = 网络状态、权限管理、应用前后台、系统交互和独立蓝牙开关监听。
-const QX_API_LEVEL: number = 2;
+// 3 = 屏幕亮度、震动、联系人选择、图片分享和容器能力。
+const QX_API_LEVEL: number = 3;
 
 /** 各插件支持的 action(与各插件 execute 的分支保持同步) */
 const QX_SUPPORTED_ACTIONS: Record<string, string[]> = {
   'QXNetworkPlugin': ['getNetworkStatus', 'subscribeNetworkStatus', 'unsubscribeNetworkStatus'],
   'QXPermissionPlugin': ['checkPermission', 'requestPermission'],
   'QXAppStatePlugin': ['getAppState', 'subscribeAppState', 'unsubscribeAppState'],
-  'QXSystemPlugin': ['setClipboardData', 'share', 'saveImageToAlbum', 'setKeepScreenOn'],
+  'QXSystemPlugin': [
+    'setClipboardData', 'share', 'saveImageToAlbum', 'setKeepScreenOn', 'getScreenBrightness',
+    'setScreenBrightness', 'vibrate', 'shareImage', 'chooseContact'
+  ],
+  'QXContainerPlugin': [
+    'canGoBack', 'setStatusBarStyle', 'hideKeyboard', 'subscribeKeyboardHeight', 'unsubscribeKeyboardHeight'
+  ],
   'QXBluetoothStatePlugin': ['subscribeBluetoothAdapterState', 'unsubscribeBluetoothAdapterState'],
   'QXBasePlugin': [
     'scanQRCode', 'goBack', 'closeWebView', 'getDeviceInfo', 'location', 'downloadAndOpenFile', 'openMap',

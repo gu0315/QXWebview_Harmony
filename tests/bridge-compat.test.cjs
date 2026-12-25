@@ -192,3 +192,83 @@ test('打开失败、主动回传、用户取消各自只回一次，页面之�
     ['bad', 1], ['done', {orderId: '123'}], ['back', {cancelled: true}]
   ])
 })
+
+// 按 OpenHarmony 的行为模拟亮度：每次修改都重新记录要恢复的值，修改和恢复会渐变地改写系统亮度。
+function screen(system) {
+  const state = { system, override: -1, before: system, target: system }
+  const win = {
+    getWindowProperties: () => ({ brightness: state.override }),
+    getUIContext: () => ({ getHostContext: () => ({}) }),
+    async setWindowBrightness(value) {
+      if (value >= 0) state.before = state.system
+      state.target = value >= 0 ? Math.round(value * 255) : state.before
+      state.override = value
+    }
+  }
+  const wait = fn => {
+    const step = state.target - state.system
+    state.system += Math.abs(step) < 40 ? step : Math.sign(step) * 40
+    setImmediate(fn)
+  }
+  const settle = () => { state.system = state.target }
+  const kits = {
+    '@kit.ArkUI': { window: { findWindow: () => win } },
+    '@kit.BasicServicesKit': { settings: {
+      display: { SCREEN_BRIGHTNESS_STATUS: 'brightness' }, getValueSync: () => String(state.system)
+    }}
+  }
+  const cache = {}
+  function load(file) {
+    if (cache[file]) return cache[file]
+    const source = fs.readFileSync(path.join(__dirname, '../qx_hybrid/src/main/ets', file + '.ets'), 'utf8')
+    const js = ts.transpileModule(source, { compilerOptions: {
+      target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS
+    }}).outputText
+    const exports = cache[file] = {}
+    new Function('exports', 'require', 'setTimeout', js)(exports, name => kits[name] ??
+      (name.startsWith('@') ? {} : load(path.posix.join(path.posix.dirname(file), name))), wait)
+    return exports
+  }
+  const { QXSystemPlugin } = load('plugins/QXSystemPlugin')
+  const page = () => {
+    const plugin = new QXSystemPlugin({}, { getWindowName: () => 'main' })
+    const set = value => new Promise((resolve, reject) => plugin.execute({}, 'setScreenBrightness', { value }, {
+      onSuccess: resolve, onError: reject
+    }))
+    return { plugin, set }
+  }
+  return { state, settle, page }
+}
+const flush = () => new Promise(resolve => setTimeout(resolve, 20))
+
+test('连续调整亮度后恢复，系统亮度回到最初的值', async () => {
+  const {state, settle, page} = screen(15)
+  const {set} = page()
+  for (const value of [0.8, 0.3, 0.6]) { await set(value); settle() }
+  assert.equal(state.system, 153)
+  await set(-1); settle()
+  assert.deepEqual([state.system, state.override], [15, -1])
+})
+
+test('快速连续调整只执行最后一次，页面销毁后恢复系统亮度', async () => {
+  const {state, settle, page} = screen(15)
+  const {plugin, set} = page()
+  await Promise.all([0.8, 0.2, 0.3, 0.4, 0.5].map(set)); settle()
+  assert.equal(state.override, 0.5)
+  plugin.onDestroy(); await flush(); settle()
+  assert.deepEqual([state.system, state.override], [15, -1])
+})
+
+test('多个页面共用窗口时，关闭上层页面恢复下层亮度，最后恢复系统亮度', async () => {
+  const {state, settle, page} = screen(15)
+  const lower = page(), upper = page()
+  await lower.set(0.8); settle()
+  await upper.set(0.2); settle()
+  upper.plugin.onDestroy(); await flush(); settle()
+  assert.equal(state.override, 0.8)
+  lower.plugin.setVisible(false); await flush(); settle()
+  assert.deepEqual([state.system, state.override], [15, -1])
+  lower.plugin.setVisible(true); await flush(); settle()
+  await lower.set(-1); settle()
+  assert.deepEqual([state.system, state.override], [15, -1])
+})

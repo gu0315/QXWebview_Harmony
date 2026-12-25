@@ -89,6 +89,21 @@ state 结构:`{eventName, type, nativeType, timestamp, url, isForeground}`
 - 复制与分享接收非空文本，分享成功表示已发起系统分享。保存图片支持 PNG、JPEG 的 Base64 或 data URI，解码后上限 5 MiB。亮屏参数是布尔值，页面隐藏或释放时恢复宿主设置。
 - 新接口错误字段是 `{code, message, success:false}`，错误码见下表。原 BLE 接口继续遵循 §4b。
 
+### apiLevel 3 新增能力
+
+| 插件 | action | 成功返回 |
+|---|---|---|
+| `QXSystemPlugin` | `getScreenBrightness` | `{value}`，0 到 1，两位小数 |
+| `QXSystemPlugin` | `setScreenBrightness({value})` / `vibrate({type})` / `shareImage({base64, title?})` | `{success:true}` |
+| `QXSystemPlugin` | `chooseContact` | `{name, phone}` |
+| `QXContainerPlugin` | `canGoBack` | `{canGoBack}` |
+| `QXContainerPlugin` | `setStatusBarStyle({style})` / `hideKeyboard` | `{success:true}` |
+| `QXContainerPlugin` | `subscribeKeyboardHeight` / `unsubscribeKeyboardHeight` | 订阅 / 取消，快照为 `{isVisible, height}` |
+
+- 亮度取 0 到 1，-1 恢复原值。`type` 取 `short`、`long`。`style` 取 `dark`、`light`、`default`，指状态栏文字颜色。页面隐藏或释放时恢复亮度和状态栏文字颜色。
+- 键盘高度从窗口底部算起，单位为 vp，等于 CSS 像素。
+- 选联系人使用系统选择器，无需通讯录权限，取消返回 1002。震动权限 `ohos.permission.VIBRATE` 已在 HAR 声明，编译时合并进宿主，不弹窗。
+
 ## 3b. 非 BLE 插件的错误信封
 
 `QXBasePlugin` / `QXLifecyclePlugin` / `QXHostBridgePlugin` **成功时回裸结果对象**,
@@ -132,6 +147,7 @@ state 结构:`{eventName, type, nativeType, timestamp, url, isForeground}`
 | `QXNetworkPlugin` | `onNetworkStatusChange` | `{isConnected, networkType}` |
 | `QXBluetoothStatePlugin` | `onBluetoothAdapterStateChange` | `{available, state}` |
 | `QXAppStatePlugin` | `onAppStateChange` | `{state, isForeground}` |
+| `QXContainerPlugin` | `onKeyboardHeightChange` | `{isVisible, height}` |
 
 > H5 动作调用形如:`typeof JDBridge!=='undefined' ? JDBridge.callNative("QXBlePlugin",{action,params,success,error}) : uni.*`。
 > 即:**动作走 `callNative`,事件走 `callJS`/`registerPlugin`**。
