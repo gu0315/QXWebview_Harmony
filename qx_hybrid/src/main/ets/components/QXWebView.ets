@@ -74,6 +74,10 @@ class WebViewBridgeHost implements BridgeHost {
   }
 }
 
+// 只返回是否有可见内容，不读取页面数据。
+// 直接打开的 PDF 等文件没有网页结构，由系统展示，视为已有内容。
+const CONTENT_CHECK = "(function(){var t=document.contentType;if(t&&t.indexOf('html')<0)return true;var b=document.body;if(!b)return false;if(b.innerText.trim())return true;var a=b.querySelectorAll('img,svg,canvas,video,iframe,input,textarea,button,[role=img]');for(var i=0;i<Math.min(40,a.length);i++){if(a[i].getClientRects().length)return true}a=b.querySelectorAll('*');for(i=0;i<Math.min(200,a.length);i++){if(a[i].shadowRoot&&a[i].getClientRects().length)return true}return false})()";
+
 interface ContainerInfo {
   navigationBarVisible: boolean;
   navigationBarHeight: number;
@@ -100,14 +104,20 @@ export struct QXWebView {
    */
   pageId?: string;
   isChild: boolean = false;
+  /** 是否显示加载失败、白屏和超时提示，默认显示。 */
   showReloadButton: boolean = true;
   navigationBar?: object;
   @State private topInset: number = 0;
   private navigationClick: number = 0;
   @State private loadNotice: string = '';
+  @State private noticeInset: number = 0;
   private loadEpoch: number = 0;
   private loadTarget: string = '';
   private waitingForBegin: boolean = false;
+  /** 页面内跳转在 onPageBegin 前只记录地址。下载链接不会触发 onPageBegin，不能当成新页面计时。 */
+  private pendingTarget: string = '';
+  /** 提示期间仍在等内容，内容出现后自动收起。加载失败的提示不自动收起。 */
+  private waitsForContent: boolean = false;
   private probeTimeout: number = -1;
   private loadTimeout: number = -1;
   private navigationTimeout: number = -1;
@@ -592,14 +602,16 @@ export struct QXWebView {
     this.loadEpoch++;
     clearTimeout(this.probeTimeout);
     clearTimeout(this.loadTimeout);
+    this.waitsForContent = false;
     this.loadNotice = '';
   }
 
   private beginLoad(url: string, pending: boolean = false): void {
     // 无正文的 HTTP 失败可能先于 onPageBegin，不能被同一次导航清掉。
-    const preserveError = this.waitingForBegin && !pending && !!this.loadNotice &&
+    const preserveError = this.waitingForBegin && !pending && !!this.loadNotice && !this.waitsForContent &&
       this.loadTarget.split('#')[0] === url.split('#')[0];
     this.waitingForBegin = pending;
+    this.pendingTarget = '';
     if (preserveError) return;
     this.clearLoadNotice();
     this.loadTarget = this.showReloadButton && validHttpUrl(url) ? url : '';
@@ -607,18 +619,18 @@ export struct QXWebView {
     const epoch = this.loadEpoch;
     if (!pending) this.probeTimeout = setTimeout(() => this.checkPage(epoch, false), 8000);
     this.loadTimeout = setTimeout(() => {
-      if (this.loadEpoch === epoch) this.offerReopen('页面加载较慢');
+      if (this.loadEpoch === epoch) this.offerReopen('页面加载较慢', true);
     }, 15000);
   }
 
   private checkPage(epoch: number, second: boolean): void {
     if (epoch !== this.loadEpoch) return;
-    const probe = "(function(){var b=document.body;if(!b)return false;if(b.innerText.trim())return true;var a=b.querySelectorAll('img,svg,canvas,video,iframe,input,textarea,button,[role=img]');for(var i=0;i<Math.min(40,a.length);i++){if(a[i].getClientRects().length)return true}return false})()";
     try {
-      this.controller.runJavaScript(probe).then((value: string) => {
+      this.controller.runJavaScript(CONTENT_CHECK).then((value: string) => {
         if (epoch !== this.loadEpoch) return;
         if (value === 'true') this.clearLoadNotice();
-        else if (second) this.offerReopen('页面暂无内容');
+        else if (this.waitsForContent) this.waitForContent(epoch);
+        else if (second) this.offerReopen('页面暂无内容', true);
         else this.probeTimeout = setTimeout(() => this.checkPage(epoch, true), 2000);
       }).catch(() => {});
     } catch (_) {
@@ -626,21 +638,54 @@ export struct QXWebView {
     }
   }
 
-  private offerReopen(message: string): void {
+  private waitForContent(epoch: number): void {
+    this.probeTimeout = setTimeout(() => this.checkPage(epoch, true), 2000);
+  }
+
+  private offerReopen(message: string, untilContent: boolean = false): void {
     if (!this.loadTarget || !this.uiContext) return;
     this.clearLoadNotice();
+    this.noticeInset = this.navigationBarInset();
     this.loadNotice = message;
+    this.waitsForContent = untilContent;
+    // 还没进入 onPageBegin 时由它重新计时。
+    if (untilContent && !this.waitingForBegin) this.waitForContent(this.loadEpoch);
+  }
+
+  // 窗口全屏时内容会铺到系统导航条下，按钮必须让开，否则点击会被系统接走。
+  private navigationBarInset(): number {
+    try {
+      const win = window.findWindow(this.getUIContext().getWindowName() ?? '');
+      if (!win.getWindowProperties().isLayoutFullScreen) return 0;
+      return this.getUIContext().px2vp(
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR).bottomRect.height);
+    } catch (_) {
+      return 0;
+    }
   }
 
   private mainError(request: WebResourceRequest): void {
-    if (request.isMainFrame() && request.getRequestUrl().split('#')[0] === this.loadTarget.split('#')[0]) {
+    if (!request.isMainFrame()) return;
+    const failed = request.getRequestUrl().split('#')[0];
+    if (this.pendingTarget && failed === this.pendingTarget.split('#')[0]) {
+      this.loadTarget = this.pendingTarget;
+      this.waitingForBegin = true;
+    }
+    if (failed === this.loadTarget.split('#')[0]) {
       this.offerReopen('页面加载失败');
     }
   }
 
   build() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      this.pageBody()
+    Column() {
+      if (this.bar?.visible) {
+        if (this.immersive && this.topInset > 0) {
+          Row().height(this.topInset).width('100%').backgroundColor(this.bar!.resolvedStatusColor())
+        }
+        this.navigation()
+      }
+      this.webContent()
+      // 提示占用网页下方的独立区域，不遮挡页面底部的按钮。
       if (this.loadNotice) {
         Row({ space: 14 }) {
           Text(this.loadNotice).fontSize(15).fontColor('#222222')
@@ -655,21 +700,10 @@ export struct QXWebView {
           })
           Button('关闭提示').fontSize(15).fontWeight(FontWeight.Normal).height(44).padding(0)
             .backgroundColor(Color.Transparent).fontColor('#007AFF').onClick(() => this.clearLoadNotice())
-        }.justifyContent(FlexAlign.Center).height(52).margin({bottom:64})
+        }.justifyContent(FlexAlign.Center).width('100%').height(52 + this.noticeInset)
+        .padding({ bottom: this.noticeInset }).backgroundColor(Color.White)
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       }
-    }.width('100%').height('100%')
-  }
-
-  @Builder
-  private pageBody() {
-    Column() {
-      if (this.bar?.visible) {
-        if (this.immersive && this.topInset > 0) {
-          Row().height(this.topInset).width('100%').backgroundColor(this.bar!.resolvedStatusColor())
-        }
-        this.navigation()
-      }
-      this.webContent()
     }.width('100%').height('100%')
   }
 
@@ -679,8 +713,8 @@ export struct QXWebView {
       .onLoadIntercept((event: OnLoadInterceptEvent) => {
         const url = event.data.getRequestUrl();
         const intercepted = this.handleUrlLoad(url);
-        if (!intercepted && event.data.isMainFrame() && validHttpUrl(url) &&
-          url.split('#')[0] !== this.loadTarget.split('#')[0]) this.beginLoad(url, true);
+        if (!intercepted && this.showReloadButton && event.data.isMainFrame() && validHttpUrl(url) &&
+          url.split('#')[0] !== this.loadTarget.split('#')[0]) this.pendingTarget = url;
         return intercepted;
       })
       .onAlert((event: OnAlertEvent) => this.showPageDialog(event.message, event.result, false))

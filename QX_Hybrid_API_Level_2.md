@@ -296,11 +296,18 @@ if (sdkInfo?.apiLevel >= 5) child.showReloadButton = false
 await call('QXBasePlugin', 'openWebView', child)
 ```
 
-页面底部显示透明背景的提示文字和「重新打开」「关闭提示」两个文字按钮。「关闭提示」只收起本次提示。失败页的 JS 可能无法运行。页面正常绘制后可以调用 `notifyFirstRender` 停止本次白屏检测并收起提示，这不会修改下次导航的设置。
+提示显示在网页下方单独的一条区域，含「重新打开」「关闭提示」两个文字按钮。显示期间网页高度相应减小，不会遮挡页面底部的按钮，收起后恢复。「关闭提示」只收起本次提示。失败页的 JS 可能无法运行。页面正常绘制后可以调用 `notifyFirstRender` 停止本次白屏检测并收起提示，这不会修改下次导航的设置。
+
+「页面暂无内容」「页面加载较慢」会继续检测，内容出现后自动收起。「页面加载失败」不会自动收起。服务器用 404 等错误状态返回正常页面时（例如 history 路由未配置回退），也会显示该提示，请让服务器返回 200，或在页面绘制后调用 `notifyFirstRender`。
+
+宿主直接打开的首页同样默认显示。Android 在启动 `QXWebViewActivity` 的 Intent 中传 `EXTRA_SHOW_RELOAD = false`，iOS 在加载前设置 `QXWebViewController.showReloadButton = false`，鸿蒙给 `QXWebView` 传 `showReloadButton: false`，可以关闭。
+
+0.2.2 于 2026-12-26 修复后以同一版本号重新发布，本节以新包为准。新旧两个包的 `getSDKInfo` 返回相同，H5 无法区分。之前取过 0.2.2 的工程需要重新获取，否则仍会使用旧包。Android 执行 `./gradlew --refresh-dependencies`。iOS 依次执行 `pod cache clean QXWebView --all` 和 `pod update QXWebView`，只执行 `pod install` 或 `pod update` 仍是旧代码。鸿蒙替换 HAR 文件后执行 `ohpm install`。
 
 - Android 与 iOS 在主文档提交后短时探测可见内容，提前撤下加载层。已有 `notifyFirstRender` 仍然优先。鸿蒙保留 Web 组件直接绘制。未修改缓存、Cookie、证书或用户授权。
-- 对 HTTP(S) 主文档失败、渲染进程退出提供原生提示。白屏检测只取内容是否存在的布尔值，约 8 秒和 10 秒均未发现内容才提示。脚本未响应时约 15 秒提示。纯背景或长期空白的页面可能误判，提示可关闭。不能判断所有视觉白屏，也不替代业务接口的错误处理。
-- 只在用户点击「重新打开」后按文档地址发起新 GET，不重放 POST 或桥指令。网页脚本会重新执行，未保存数据可能丢失。业务仍应保证支付和充电操作幂等。不会因单张图片加载失败而提示重试。
+- 对 HTTP(S) 主文档失败提供原生提示。网页进程退出时，iOS 自动刷新，Android 自动重新打开，10 秒内再次退出才停下并提示。鸿蒙直接提示。白屏检测只取内容是否存在的布尔值，约 8 秒和 10 秒均未发现内容才提示。脚本未响应时约 15 秒提示。已识别 Web Component（开放的 Shadow DOM）。纯背景或长期空白的页面仍可能误判，提示可关闭。不能判断所有视觉白屏，也不替代业务接口的错误处理。
+- 直接打开的 PDF、图片、文本等文件视为已有内容，不提示“页面暂无内容”。Android 系统网页组件不支持直接显示 PDF，页面为空白并显示“页面加载较慢”，请改用 `downloadAndOpenFile`。
+- 除上述网页进程退出外，只在用户点击「重新打开」后按文档地址发起新 GET，不重放 POST 或桥指令。网页脚本会重新执行，未保存数据可能丢失。业务仍应保证支付和充电操作幂等。不会因单张图片加载失败而提示重试。
 - 可选预热由宿主在隐私授权、WebView 配置完成后，首个原生页面空闲时调用。Android 调 `QXWebViewActivity.warmUp(context)` 初始化 WebView 提供程序，iOS 调 `QXWebViewController.warmUp()` 预备一个从未加载页面的容器，30 秒未用释放，鸿蒙在 UI 线程调 `QXWebRegistry.warmUp()` 初始化 ArkWeb。预热不访问业务地址。启动直接进入 H5 的宿主无需额外预热。
 
 ## 宿主与测试
