@@ -129,7 +129,7 @@ const updated = await call('QXPermissionPlugin', 'requestPermission', params)
 
 ## 页面替换和原生导航栏（apiLevel 4）
 
-这两项新增方法都属于 `QXContainerPlugin`。先在 `getSDKInfo().actions.QXContainerPlugin` 逐项检查是否支持。已发布的 0.2.0 使用 apiLevel 3。下文复用文档开头的 `call`，应在 `JDBridgeReady` 后调用。
+这两项新增方法都属于 `QXContainerPlugin`。先在 `getSDKInfo().actions.QXContainerPlugin` 逐项检查是否支持。SDK 0.2.1 起使用 apiLevel 4，0.2.0 为 apiLevel 3。下文复用文档开头的 `call`，应在 `JDBridgeReady` 后调用。
 
 | 入口 | 行为 |
 |---|---|

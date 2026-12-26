@@ -79,7 +79,7 @@ ohpm config set auth_token <token>
 ```bash
 ohpm publish qx_hybrid/build/default/outputs/default/qx_hybrid.har
 ```
-发布成功后,`qx-hybrid@0.2.0` 就在私有源可见了。
+发布成功后,`qx-hybrid@0.2.1` 就在私有源可见了。
 
 ### 3.5 对方如何引入
 1. 对方也把 registry 指向你的私有源(项目级 `.ohpmrc` 或全局):
@@ -90,7 +90,7 @@ ohpm publish qx_hybrid/build/default/outputs/default/qx_hybrid.har
 2. `oh-package.json5` 加依赖(带版本,支持 `^` / `~` 语义化):
    ```json5
    "dependencies": {
-     "qx-hybrid": "^0.2.0"
+     "qx-hybrid": "^0.2.1"
    }
    ```
 3. `ohpm install` → `import` 使用。
