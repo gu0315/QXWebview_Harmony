@@ -27,6 +27,9 @@ const INTERNAL_PLUGIN: string = '_jdbridge';
 /** 页面未授权调用(新增错误码,与 QXBridgeErrorCode.FORBIDDEN 一致) */
 const ERROR_CODE_FORBIDDEN: number = 1006;
 
+/** 关页后留给 H5 处理 pageDestroy 的时间,与 Android 一致。 */
+const DESTROY_DELAY_MS: number = 1000;
+
 /** 拒绝时下发的错误信封(与 QXBridgeError 格式一致)。ArkTS 不允许无类型对象字面量,声明成接口。 */
 interface ForbiddenBody {
   code: number;
@@ -338,13 +341,26 @@ export class JDBridge {
     }
   }
 
-  /** 释放全部插件资源。页面 onDestroy / aboutToDisappear 调用。 */
-  destroy(): void {
+  /**
+   * 页面关闭时调用。插件占用的资源立即释放,但插件本身保留片刻再清空:
+   * 立即清空的话,H5 在 pageDestroy 里的桥调用只会得到「插件未找到」。
+   */
+  destroyLater(): void {
+    this.releasePlugins();
+    setTimeout(() => this.destroy(), DESTROY_DELAY_MS);
+  }
+
+  private releasePlugins(): void {
     this.plugins.forEach((p: IBridgePlugin) => {
       if (p.onDestroy) {
         p.onDestroy();
       }
     });
+  }
+
+  /** 释放全部插件资源并清空插件。 */
+  destroy(): void {
+    this.releasePlugins();
     this.plugins.clear();
     this.nativeCallbacks.clear();
     this.callJsQueue = [];

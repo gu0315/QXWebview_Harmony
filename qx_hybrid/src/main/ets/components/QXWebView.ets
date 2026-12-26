@@ -14,7 +14,7 @@
 import { webview } from '@kit.ArkWeb';
 import { common, abilityAccessCtrl, Permissions, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { JDBridge } from '../bridge/JDBridge';
 import { BridgeHost, BridgeCallback } from '../bridge/BridgeTypes';
 import { QXHostDelegate, QXHostBridgeDelegate } from '../bridge/HostDelegate';
@@ -121,6 +121,7 @@ export struct QXWebView {
   private probeTimeout: number = -1;
   private loadTimeout: number = -1;
   private navigationTimeout: number = -1;
+  private cancelPageDialog: () => void = () => {};
   @State private actions: QXRightButton[] = [];
   @State private actionVersion: number = 0;
   private loadingIcon: string = '';
@@ -142,6 +143,7 @@ export struct QXWebView {
 
   private controller: webview.WebviewController = new webview.WebviewController();
   private bridge: JDBridge | null = null;
+  private basePlugin: QXBasePlugin | null = null;
   private networkPlugin: QXNetworkPlugin = new QXNetworkPlugin();
   private permissionPlugin: QXPermissionPlugin | null = null;
   private appStatePlugin: QXAppStatePlugin | null = null;
@@ -202,6 +204,7 @@ export struct QXWebView {
     // 注册插件(与 Android QXBridgePluginRegister.registerAllPlugins 对齐)。
     const basePlugin: QXBasePlugin =
       new QXBasePlugin(context, this.storage, this.delegate, this.pageId);
+    this.basePlugin = basePlugin;
     basePlugin.firstRender = () => this.clearLoadNotice();
     basePlugin.navigationVisible = (): boolean => this.bar?.visible === true;
     if (this.scanHandler) {
@@ -350,6 +353,10 @@ export struct QXWebView {
     QXUIContextHolder.clear(this.uiContext);
     this.uiContext = null;
 
+    if (this.basePlugin) {
+      this.basePlugin.pageClosed = true;
+    }
+    this.cancelPageDialog();
     this.lifecyclePlugin.notifyState('pageDestroy', 'aboutToDisappear');
     // 本页是被 forResult 打开的、且没主动 closeWithResult:回 {cancelled:true} 兜底,
     // 对应 Android QXWebViewActivity.onDestroy 里的 PageResultCenter.cancel。
@@ -357,7 +364,7 @@ export struct QXWebView {
     if (this.pageId) {
       PageResultCenter.cancel(this.pageId);
     }
-    this.bridge?.destroy();
+    this.bridge?.destroyLater();
   }
 
   /**
@@ -452,6 +459,11 @@ export struct QXWebView {
   // 网页弹出 alert、confirm 说明仍在处理本次点击，改为等用户操作完再决定是否返回。
   // 只在使用新版导航栏的页面显示，其他页面保持系统原来的处理。
   private showPageDialog(message: string, result: JsResult, cancellable: boolean): boolean {
+    // 关页后弹窗没人能点,网页会一直等结果并卡住其他 H5 页面。
+    if (this.basePlugin?.pageClosed) {
+      result.handleCancel();
+      return true;
+    }
     if (!this.bar) return false;
     clearTimeout(this.navigationTimeout);
     let answered = false;
@@ -461,14 +473,20 @@ export struct QXWebView {
       if (confirmed) result.handleConfirm();
       else result.handleCancel();
     };
+    // 弹窗还开着时页面被宿主关掉,网页会停在 alert 上,收不到 pageDestroy。
+    this.cancelPageDialog = () => answer(false);
+    // 弹窗跟随本页一起消失,不留在露出来的上一页上面。取值为 LevelMode.EMBEDDED,API 15 之前没有这个枚举,不能直接引用。
+    const level: LevelMode | undefined = deviceInfo.sdkApiVersion >= 15 ? 1 : undefined;
+    // 自定义组件的编号在界面树里没有对应节点,要换成它的根节点编号,否则会退回全局弹窗。
+    const pageNode = this.getUIContext().getFrameNodeByUniqueId(this.getUniqueId())?.getUniqueId();
     const confirm: AlertDialogButtonBaseOptions = { value: '确定', action: () => answer(true) };
     const cancel: AlertDialogButtonBaseOptions = { value: '取消', action: () => answer(false) };
     if (cancellable) {
       this.getUIContext().showAlertDialog({ message: message, autoCancel: false, primaryButton: cancel,
-        secondaryButton: confirm, cancel: () => answer(false) });
+        secondaryButton: confirm, cancel: () => answer(false), levelMode: level, levelUniqueId: pageNode });
     } else {
       this.getUIContext().showAlertDialog({ message: message, autoCancel: false, confirm: confirm,
-        cancel: () => answer(false) });
+        cancel: () => answer(false), levelMode: level, levelUniqueId: pageNode });
     }
     return true;
   }

@@ -236,6 +236,8 @@ export class QXBasePlugin extends BasePlugin {
    * closeWithResult 时据此把数据回给打开方,对应 Android 的 Intent EXTRA_PAGE_ID。
    */
   private pageId: string | undefined;
+  /** 页面已关闭、H5 还在处理 pageDestroy。此时再关一次会把露出来的上一页关掉,只回成功。 */
+  pageClosed: boolean = false;
   navigationVisible?: () => boolean;
   firstRender?: () => void;
   /** 由容器注入的扫码/选图实现(集成方可覆盖默认的 Scan Kit / 图库实现)。 */
@@ -275,7 +277,7 @@ export class QXBasePlugin extends BasePlugin {
         return true;
 
       case 'closeWebView':
-        this.delegate?.onCloseWebView();
+        this.closePage();
         callback.onSuccess();
         return true;
 
@@ -427,12 +429,18 @@ export class QXBasePlugin extends BasePlugin {
         callback.onSuccess(true);
         return;
       }
-      this.delegate?.onCloseWebView();
+      this.closePage();
       callback.onSuccess(false);
     } catch (err) {
       // 页面尚未加载完成时 accessBackward 会抛错,按「无历史」处理。
-      this.delegate?.onCloseWebView();
+      this.closePage();
       callback.onSuccess(false);
+    }
+  }
+
+  private closePage(): void {
+    if (!this.pageClosed) {
+      this.delegate?.onCloseWebView();
     }
   }
 
@@ -891,7 +899,9 @@ export class QXBasePlugin extends BasePlugin {
     if (this.pageId) {
       PageResultCenter.resolve(this.pageId, data);
     }
-    this.delegate?.onCloseWithResult(data);
+    if (!this.pageClosed) {
+      this.delegate?.onCloseWithResult(data);
+    }
     callback.onSuccess(ACK_SUCCESS);
   }
 
