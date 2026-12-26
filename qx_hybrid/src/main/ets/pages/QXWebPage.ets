@@ -29,6 +29,8 @@ interface QXWebPageParams {
   /** forResult 打开时的回传 id;原样透传给 QXWebView.pageId。 */
   pageId?: string;
   navigationBar?: object;
+  showReloadButton?: boolean;
+  isChild?: boolean;
 }
 
 /**
@@ -49,6 +51,8 @@ class DefaultHostDelegate implements QXHostDelegate {
     const params: QXWebPageParams = {
       url: options.url,
       navigationBar: options.navigationBar,
+      showReloadButton: options.showReloadButton,
+      isChild: true,
       pageId: options.forResult ? options.pageId : undefined
     };
     router.pushNamedRoute({ name: QX_WEB_PAGE_ROUTE_NAME, params }).catch(() => {
@@ -71,6 +75,8 @@ class DefaultHostDelegate implements QXHostDelegate {
 @Component
 export struct QXWebPage {
   private navigationBar?: object;
+  private showReloadButton: boolean = true;
+  private isChild: boolean = false;
   @State private targetUrl: string = '';
   @State private pageId: string = '';
   private delegate: QXHostDelegate = new DefaultHostDelegate();
@@ -81,6 +87,8 @@ export struct QXWebPage {
     const p: QXWebPageParams = router.getParams() as QXWebPageParams;
     if (p) {
       this.navigationBar = p.navigationBar;
+      this.showReloadButton = p.showReloadButton ?? true;
+      this.isChild = p.isChild === true;
       this.targetUrl = p.url ?? '';
       this.pageId = p.pageId ?? '';
     }
@@ -106,6 +114,8 @@ export struct QXWebPage {
       QXWebView({
         url: this.targetUrl,
         navigationBar: this.navigationBar,
+        showReloadButton: this.showReloadButton,
+        isChild: this.isChild,
         delegate: this.delegate,
         hostBridgeDelegate: this.hostBridgeDelegate,
         scanHandler: QXWebRegistry.getConfig().scanHandler,

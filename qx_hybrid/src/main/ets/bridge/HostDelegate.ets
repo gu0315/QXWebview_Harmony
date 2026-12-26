@@ -59,6 +59,8 @@ export interface OpenWebViewOptions {
   navTitle?: string;
   /** 自定义宿主打开新页时原样透传给 QXWebView。 */
   navigationBar?: object;
+  /** 子页是否显示原生恢复提示，默认开启。 */
+  showReloadButton?: boolean;
   /** iOS 兼容字段(push/present),鸿蒙侧忽略。 */
   presentStyle?: string;
   /** 是否需要等待新页面回传结果。 */

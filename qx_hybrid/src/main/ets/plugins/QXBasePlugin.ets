@@ -45,8 +45,8 @@ import { HAR_VERSION } from '../../../../BuildProfile';
  */
 // 2 = 网络状态、权限管理、应用前后台、系统交互和独立蓝牙开关监听。
 // 3 = 屏幕亮度、震动、联系人选择、图片分享和容器能力。
-// 4 = 可配置原生导航栏与当前历史项替换。
-const QX_API_LEVEL: number = 4;
+// 4 = 可配置原生导航栏与当前历史项替换。5 = 容器信息和右侧按钮。
+const QX_API_LEVEL: number = 5;
 
 /** 各插件支持的 action(与各插件 execute 的分支保持同步) */
 const QX_SUPPORTED_ACTIONS: Record<string, string[]> = {
@@ -58,7 +58,7 @@ const QX_SUPPORTED_ACTIONS: Record<string, string[]> = {
     'setScreenBrightness', 'vibrate', 'shareImage', 'chooseContact'
   ],
   'QXContainerPlugin': [
-    'setNavigationBar', 'replaceWebView', 'canGoBack', 'setStatusBarStyle', 'hideKeyboard', 'subscribeKeyboardHeight', 'unsubscribeKeyboardHeight'
+    'getContainerInfo', 'setNavigationBar', 'replaceWebView', 'canGoBack', 'setStatusBarStyle', 'hideKeyboard', 'subscribeKeyboardHeight', 'unsubscribeKeyboardHeight'
   ],
   'QXBluetoothStatePlugin': ['subscribeBluetoothAdapterState', 'unsubscribeBluetoothAdapterState'],
   'QXBasePlugin': [
@@ -237,6 +237,7 @@ export class QXBasePlugin extends BasePlugin {
    */
   private pageId: string | undefined;
   navigationVisible?: () => boolean;
+  firstRender?: () => void;
   /** 由容器注入的扫码/选图实现(集成方可覆盖默认的 Scan Kit / 图库实现)。 */
   private onScanRequest: ((cb: BridgeCallback) => void) | null = null;
   private onChooseImageRequest: ((params: object | undefined, cb: BridgeCallback) => void) | null = null;
@@ -336,6 +337,7 @@ export class QXBasePlugin extends BasePlugin {
         return true;
 
       case 'notifyFirstRender':
+        this.firstRender?.();
         this.delegate?.onFirstRender?.();
         callback.onSuccess(ACK_SUCCESS);
         return true;
@@ -847,7 +849,13 @@ export class QXBasePlugin extends BasePlugin {
       callback.onError(QXBridgeError.invalidParams('navigationBar 参数无效'));
       return;
     }
+    const showReloadButton = this.bool(params, 'showReloadButton');
+    if (params && Object.keys(params).includes('showReloadButton') && showReloadButton === undefined) {
+      callback.onError(QXBridgeError.invalidParams('showReloadButton 必须为布尔值'));
+      return;
+    }
     const options: OpenWebViewOptions = {
+      showReloadButton: showReloadButton ?? true,
       navigationBar: bar,
       url: finalUrl,
       navHidden: this.coerceBool(params, 'navHidden'),

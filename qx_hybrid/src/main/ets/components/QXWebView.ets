@@ -19,9 +19,10 @@ import { JDBridge } from '../bridge/JDBridge';
 import { BridgeHost, BridgeCallback } from '../bridge/BridgeTypes';
 import { QXHostDelegate, QXHostBridgeDelegate } from '../bridge/HostDelegate';
 import { PageResultCenter } from '../bridge/PageResultCenter';
-import { QXNavigationOptions } from './QXNavigationOptions';
+import { QXNavigationOptions, QXRightButton } from './QXNavigationOptions';
 import { QXWebViewController } from './QXWebViewController';
 import { StorageUtil } from '../utils/StorageUtil';
+import { validHttpUrl } from '../utils/HttpUrl';
 import { QXNavigationIcon } from '../utils/NavigationIcon';
 import { SafeAreaHolder } from '../utils/SafeAreaHolder';
 import { QXWebDebug } from '../utils/WebDebug';
@@ -73,6 +74,15 @@ class WebViewBridgeHost implements BridgeHost {
   }
 }
 
+interface ContainerInfo {
+  navigationBarVisible: boolean;
+  navigationBarHeight: number;
+  statusBarHeight: number;
+  immersive: boolean;
+  canGoBack: boolean;
+  isRootPage: boolean;
+}
+
 @Component
 export struct QXWebView {
   /** 要加载的 H5 地址。 */
@@ -89,10 +99,20 @@ export struct QXWebView {
    * 本页 closeWithResult 时 SDK 会把数据回给打开方,被返回时自动回 {cancelled:true}。
    */
   pageId?: string;
+  isChild: boolean = false;
+  showReloadButton: boolean = true;
   navigationBar?: object;
   @State private topInset: number = 0;
   private navigationClick: number = 0;
+  @State private loadNotice: string = '';
+  private loadEpoch: number = 0;
+  private loadTarget: string = '';
+  private waitingForBegin: boolean = false;
+  private probeTimeout: number = -1;
+  private loadTimeout: number = -1;
   private navigationTimeout: number = -1;
+  @State private actions: QXRightButton[] = [];
+  @State private actionVersion: number = 0;
   private loadingIcon: string = '';
   @State private bar: QXNavigationOptions | undefined = undefined;
   /**
@@ -172,6 +192,7 @@ export struct QXWebView {
     // 注册插件(与 Android QXBridgePluginRegister.registerAllPlugins 对齐)。
     const basePlugin: QXBasePlugin =
       new QXBasePlugin(context, this.storage, this.delegate, this.pageId);
+    basePlugin.firstRender = () => this.clearLoadNotice();
     basePlugin.navigationVisible = (): boolean => this.bar?.visible === true;
     if (this.scanHandler) {
       basePlugin.setScanHandler(this.scanHandler);
@@ -195,6 +216,17 @@ export struct QXWebView {
     });
     this.syncNavigationStatus();
     this.loadBackIcon();
+    this.containerPlugin.containerInfo = (canGoBack: boolean): ContainerInfo => {
+      const visible = this.bar?.visible === true;
+      let status = this.topInset;
+      try {
+        const win = window.findWindow(this.getUIContext().getWindowName() ?? '');
+        status = this.getUIContext().px2vp(win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect.height);
+      } catch (_) {}
+      return { navigationBarVisible: visible, navigationBarHeight: visible ? 48 : 0,
+        statusBarHeight: Math.round(status), immersive: this.immersive, canGoBack: canGoBack,
+        isRootPage: !this.isChild && !this.pageId };
+    };
     bridge.registerPlugin(this.containerPlugin);
     this.webController?.setVisibilityHandler((visible: boolean) => {
       if (!visible) this.navigationClick++;
@@ -211,6 +243,7 @@ export struct QXWebView {
     // 初始化本地存储。
     this.storage.init(context);
 
+    this.beginLoad(this.url, true);
     this.lifecyclePlugin.notifyState('pageLoad', 'aboutToAppear');
   }
 
@@ -287,6 +320,7 @@ export struct QXWebView {
   }
 
   aboutToDisappear(): void {
+    this.clearLoadNotice();
     this.navigationClick++;
     this.webController?.setVisibilityHandler(null);
     // 注销安全区监听,避免页面销毁后回调悬挂。
@@ -444,6 +478,16 @@ export struct QXWebView {
   }
 
   // 下载期间先显示默认箭头。完成时只换图标，不影响正在处理的点击。
+  private async loadActionIcon(button: QXRightButton): Promise<void> {
+    const url = button.style.pendingIcon();
+    if (!url) return;
+    const icon = await QXNavigationIcon.load(url);
+    if (icon && this.uiContext && this.actions.includes(button)) {
+      button.style.icon = icon;
+      this.actionVersion++;
+    }
+  }
+
   private async loadBackIcon(): Promise<void> {
     const url = this.bar?.pendingIcon();
     if (!url || url === this.loadingIcon) return;
@@ -454,6 +498,9 @@ export struct QXWebView {
   }
 
   private syncNavigationStatus(): void {
+    this.actions = this.bar?.rightButtons.filter((b: QXRightButton) => b.style.visible) ?? [];
+    this.actionVersion++;
+    this.actions.forEach((button: QXRightButton) => this.loadActionIcon(button));
     if (!this.bar?.visible) {
       this.containerPlugin?.setNavigationStatus();
       return;
@@ -462,14 +509,57 @@ export struct QXWebView {
       this.bar.darkStatusText() ? '#000000' : '#FFFFFF');
   }
 
+  private titleMargin(): number {
+    const left = !this.bar?.backVisible ? 12 : (this.bar.backText ? 108 : Math.max(48, 20 + this.bar.backIconSize));
+    return Math.max(left, this.actions.length === 1 ? 96 : this.actions.length * 56);
+  }
+
+  @Builder
+  private rightButton(button: QXRightButton) {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      Row({ space: 2 }) {
+        if (button.loading) {
+          LoadingProgress().width(18).height(18).color(button.style.backColor)
+        } else {
+          if (button.style.icon) {
+            Image(button.style.icon).width(button.style.backIconSize).height(button.style.backIconSize)
+              .objectFit(ImageFit.Contain)
+          } else if (button.icon) {
+            Text(button.icon === 'help' ? '?' : (button.icon === 'refresh' ? '↻' : '•••'))
+              .fontSize(button.style.backIconSize * (button.icon === 'help' || button.icon === 'refresh' ? 0.8 : 0.5))
+              .width(button.style.backIconSize).height(button.style.backIconSize).textAlign(TextAlign.Center)
+              .border({ width: button.icon === 'help' ? 1 : 0, radius: 20, color: button.style.backColor })
+              .fontColor(button.style.backColor)
+          }
+          if (button.style.backText) {
+            Text(button.style.backText).fontSize(button.style.backTextSize).fontColor(button.style.backColor)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+          }
+        }
+      }.width('100%').height(48).padding({left:4, right:4}).justifyContent(FlexAlign.Center)
+      if (button.badge && !button.loading) {
+        Text(button.badge === 'dot' ? '' : button.badge).fontSize(10).fontColor(Color.White)
+          .height(button.badge === 'dot' ? 7 : 15).constraintSize({ minWidth: button.badge === 'dot' ? 7 : 15 })
+          .textAlign(TextAlign.Center).padding({left:2,right:2}).backgroundColor('#DA2434').borderRadius(9)
+          .margin({top:2})
+      }
+    }.width(this.actions.length === 1 ? 96 : 56).height(48).enabled(button.enabled && !button.loading)
+      .opacity(button.enabled ? 1 : 0.45).accessibilityText(button.style.backText || button.id)
+      .onClick(() => {
+        if (!button.enabled || button.loading) return;
+        if (!this.uiContext) return;
+        new WebViewBridgeHost(this.controller).runJavaScript("window.dispatchEvent(new CustomEvent('qxNavigationAction',{detail:{id:'" +
+          button.id + "'}}))");
+      })
+  }
+
   // 直接读取 @State，按值传参会让同一页面后续的标题和图标停留在初始值。
   @Builder
   private navigation() {
     Stack({ alignContent: Alignment.Start }) {
       Text(this.bar!.title).fontSize(17).fontWeight(FontWeight.Medium).fontColor(this.bar!.titleColor)
         .textAlign(TextAlign.Center).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .padding({ left: !this.bar!.backVisible ? 12 : (this.bar!.backText ? 108 : Math.max(48, 20 + this.bar!.backIconSize)),
-          right: !this.bar!.backVisible ? 12 : (this.bar!.backText ? 108 : Math.max(48, 20 + this.bar!.backIconSize)) })
+        .padding({ left: this.titleMargin(), right: this.titleMargin() })
       Row({ space: 4 }) {
         if (this.bar!.icon) {
           Image(this.bar!.icon).width(this.bar!.backIconSize).height(this.bar!.backIconSize)
@@ -487,11 +577,91 @@ export struct QXWebView {
       .visibility(this.bar!.backVisible ? Visibility.Visible : Visibility.None)
       .accessibilityText(this.bar!.backText || (this.bar!.backAction === 'close' ? '关闭' : '返回'))
       .onClick(() => this.onNavigationClick())
+      if (this.actions.length > 0) {
+        Row() {
+          ForEach(this.actions, (action: QXRightButton) => {
+            this.rightButton(action)
+          }, (action: QXRightButton) => action.id + '-' + this.actionVersion.toString())
+        }.align(Alignment.End).position({right:0, top:0})
+      }
     }
     .width('100%').height(48).backgroundColor(this.bar!.backgroundColor)
   }
 
+  private clearLoadNotice(): void {
+    this.loadEpoch++;
+    clearTimeout(this.probeTimeout);
+    clearTimeout(this.loadTimeout);
+    this.loadNotice = '';
+  }
+
+  private beginLoad(url: string, pending: boolean = false): void {
+    // 无正文的 HTTP 失败可能先于 onPageBegin，不能被同一次导航清掉。
+    const preserveError = this.waitingForBegin && !pending && !!this.loadNotice &&
+      this.loadTarget.split('#')[0] === url.split('#')[0];
+    this.waitingForBegin = pending;
+    if (preserveError) return;
+    this.clearLoadNotice();
+    this.loadTarget = this.showReloadButton && validHttpUrl(url) ? url : '';
+    if (!this.loadTarget) return;
+    const epoch = this.loadEpoch;
+    if (!pending) this.probeTimeout = setTimeout(() => this.checkPage(epoch, false), 8000);
+    this.loadTimeout = setTimeout(() => {
+      if (this.loadEpoch === epoch) this.offerReopen('页面加载较慢');
+    }, 15000);
+  }
+
+  private checkPage(epoch: number, second: boolean): void {
+    if (epoch !== this.loadEpoch) return;
+    const probe = "(function(){var b=document.body;if(!b)return false;if(b.innerText.trim())return true;var a=b.querySelectorAll('img,svg,canvas,video,iframe,input,textarea,button,[role=img]');for(var i=0;i<Math.min(40,a.length);i++){if(a[i].getClientRects().length)return true}return false})()";
+    try {
+      this.controller.runJavaScript(probe).then((value: string) => {
+        if (epoch !== this.loadEpoch) return;
+        if (value === 'true') this.clearLoadNotice();
+        else if (second) this.offerReopen('页面暂无内容');
+        else this.probeTimeout = setTimeout(() => this.checkPage(epoch, true), 2000);
+      }).catch(() => {});
+    } catch (_) {
+      // 控制器解绑时停止检测。
+    }
+  }
+
+  private offerReopen(message: string): void {
+    if (!this.loadTarget || !this.uiContext) return;
+    this.clearLoadNotice();
+    this.loadNotice = message;
+  }
+
+  private mainError(request: WebResourceRequest): void {
+    if (request.isMainFrame() && request.getRequestUrl().split('#')[0] === this.loadTarget.split('#')[0]) {
+      this.offerReopen('页面加载失败');
+    }
+  }
+
   build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      this.pageBody()
+      if (this.loadNotice) {
+        Row({ space: 14 }) {
+          Text(this.loadNotice).fontSize(15).fontColor('#222222')
+          Button('重新打开').fontSize(15).fontWeight(FontWeight.Normal).height(44).padding(0)
+            .backgroundColor(Color.Transparent).fontColor('#007AFF').onClick(() => {
+            this.beginLoad(this.loadTarget, true);
+            try {
+              this.controller.loadUrl(this.loadTarget);
+            } catch (_) {
+              this.offerReopen('页面加载失败');
+            }
+          })
+          Button('关闭提示').fontSize(15).fontWeight(FontWeight.Normal).height(44).padding(0)
+            .backgroundColor(Color.Transparent).fontColor('#007AFF').onClick(() => this.clearLoadNotice())
+        }.justifyContent(FlexAlign.Center).height(52).margin({bottom:64})
+      }
+    }.width('100%').height('100%')
+  }
+
+  @Builder
+  private pageBody() {
     Column() {
       if (this.bar?.visible) {
         if (this.immersive && this.topInset > 0) {
@@ -507,11 +677,23 @@ export struct QXWebView {
   private webContent() {
     Web({ src: this.url, controller: this.controller })
       .onLoadIntercept((event: OnLoadInterceptEvent) => {
-        return this.handleUrlLoad(event.data.getRequestUrl());
+        const url = event.data.getRequestUrl();
+        const intercepted = this.handleUrlLoad(url);
+        if (!intercepted && event.data.isMainFrame() && validHttpUrl(url) &&
+          url.split('#')[0] !== this.loadTarget.split('#')[0]) this.beginLoad(url, true);
+        return intercepted;
       })
       .onAlert((event: OnAlertEvent) => this.showPageDialog(event.message, event.result, false))
       .onConfirm((event: OnConfirmEvent) => this.showPageDialog(event.message, event.result, true))
+      .onErrorReceive((event: OnErrorReceiveEvent) => {
+        if (event.error.getErrorCode() !== -3) this.mainError(event.request);
+      })
+      .onHttpErrorReceive((event: OnHttpErrorReceiveEvent) => {
+        if (event.response.getResponseCode() >= 400) this.mainError(event.request);
+      })
+      .onRenderExited(() => this.offerReopen('页面已停止运行'))
       .onPageBegin((event: OnPageBeginEvent) => {
+        this.beginLoad(event.url);
         // 新页面开始加载:H5 侧 JDBridge 还没就绪,重新开启 callJS 入队,
         // 收到 _jsInit 后统一补发。对应 Android JDBridgeInstaller.loadUrl -> startQueueRequest。
         this.navigationClick++;

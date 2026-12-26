@@ -199,6 +199,12 @@ export class MyHostDelegate implements QXHostDelegate {
 
 内置命名路由和示例已支持 `openWebView({navigationBar: ...})`。自定义承载页在 `onOpenWebView` 跳转时一并传递 `options.navigationBar`，在新页将其赋给 `QXWebView({ url, pageId, navigationBar, ... })` 的同名属性。该字段可选，不传时保留原有页面布局。若宿主自绘导航栏，避免同时启用两套标题栏。详见[三端接入示例](QX_Hybrid_API_Level_2.md)。
 
+### 容器信息和右侧按钮（apiLevel 5，0.2.2）
+
+父页可在 `openWebView` 传布尔值 `showReloadButton` 控制子页原生恢复提示，默认开启。自定义路由要向子页 `QXWebView` 透传 `showReloadButton: options.showReloadButton ?? true`。关闭时请自行保留可用的原生返回入口。
+
+自定义承载页在 openWebView 打开的子页面向 QXWebView 传 `isChild: true`，保留原有 pageId 透传逻辑。这样无需回传的子页也可准确判断根容器。可在首个 Web 组件创建前于 UI 线程调用 `QXWebRegistry.warmUp()`。详见[容器信息与右侧按钮](QX_Hybrid_API_Level_2.md)。
+
 ## 桥协议(与 iOS/Android 一致)
 
 H5 通过 `window.XWebView._callNative(...)` 调原生,报文 `{plugin, action, params, callbackId}`,原生经 `window.JDBridge._handleResponseFromNative` 回包。插件名、action、蓝牙信封(`{code,message,data}`)、事件通道均与 iOS/Android 逐字节一致,H5 一份代码三端通用。

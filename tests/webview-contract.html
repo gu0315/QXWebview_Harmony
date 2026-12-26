@@ -9,7 +9,7 @@ const base = 'QXBasePlugin', box = 'QXContainerPlugin'
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const url = step => location.origin + location.pathname + '?stage=' + step
 function log(line) {
-  const labels={'tap-custom':'1. Custom button ready',intercepted:'2. Click handled by H5'}
+  const labels={'tap-custom':'1. Click Edit on the right',intercepted:'2. Click handled by H5'}
   document.getElementById('out').textContent += (labels[line]||line) + '\n'
   console.log('[QXCheck]', stage, line)
   if (location.hostname==='127.0.0.1') fetch('/report?os=' + platform + '&stage=' + stage + '&result=' + encodeURIComponent(line)).catch(()=>{})
@@ -50,9 +50,26 @@ async function run() {
   const info=await call(base,'getSDKInfo')
   platform=info.platform
   check(info.apiLevel>=4 && info.actions[box].includes('replaceWebView'),'API Level 4')
+  check(info.apiLevel>=5 && info.actions[box].includes('getContainerInfo'),'API Level 5')
+  log('SDK '+info.sdkVersion)
+  const container=()=>call(box,'getContainerInfo')
+  const initial=await container()
+  check(initial.isRootPage===(stage==='main'),'root '+stage)
+  check(typeof initial.immersive==='boolean' && typeof initial.canGoBack==='boolean' &&
+    Number.isFinite(initial.statusBarHeight) && initial.statusBarHeight>=0,'container fields')
+  check(initial.navigationBarVisible ? initial.navigationBarHeight>0 : initial.navigationBarHeight===0,'height')
   if(stage==='buttons'){
+    check(initial.navigationBarVisible,'initial navigation')
+    let edited=false
+    window.addEventListener('qxNavigationAction',async e=>{
+      check(e.detail.id==='edit','right action')
+      await call(box,'setNavigationBar',{rightButtons:[{id:'save',text:'保存',color:'#FFFFFF',loading:true}]})
+      edited=true
+      log('right-ok')
+    })
     window.addEventListener('qxNavigationBack', async event=>{
       event.preventDefault()
+      if (!edited) { log('FAIL press Edit first'); return }
       log('intercepted')
       await delay(350)
       await call(box,'setNavigationBar',{title:'再次点击关闭',statusBarColor:'follow',backgroundColor:'#2D4055',backIconSize:18,backTextSize:15,backText:'完成',backIcon:'close',backAction:'close'})
@@ -89,6 +106,8 @@ async function run() {
   await delay(420)
   const safe=await call(base,'getSafeAreaInsets')
   check(safe.top===0,'unexpected safe area '+safe.top)
+  const current=await container()
+  check(current.navigationBarVisible && current.navigationBarHeight>0,'visible')
   log('nav-ok')
   if(stage==='replaced'){
     check(!(await call(box,'canGoBack')).canGoBack,'replace kept old history')
@@ -138,9 +157,25 @@ async function run() {
     {backIcon:icon,backIconSize:12,backTextSize:20,backAction:'custom'},{backIconSize:32,backTextSize:12},{visible:false},{...style,backAction:'back'}]){
     check((await call(box,'setNavigationBar',patch)).success===true,'patch '+Object.keys(patch))
   }
+  const edit={id:'edit',text:'编辑',color:'#FFFFFF',badge:'3'}
+  for(const rightButtons of [null,{},[null],[{}],[edit,edit],[edit,edit,edit],[{...edit,id:'bad id'}],
+    [{...edit,icon:'file:///x'}],[{...edit,enabled:1}],[{...edit,badge:2}],[{...edit,iconSize:50}]]){
+    await rejects('setNavigationBar',{visible:false,rightButtons},1000)
+    check((await container()).navigationBarVisible,'invalid patch changed state')
+  }
+  await rejects('openWebView',{url:url('bad'),navigationBar:{rightButtons:[edit,edit]}},1000,base)
+  for (const rightButtons of [[{id:'pic',icon,enabled:false},edit],[{...edit,visible:false}],[]]) {
+    check((await call(box,'setNavigationBar',{rightButtons})).success,'set right')
+  }
+  await call(box,'setNavigationBar',{visible:false})
+  check((await container()).navigationBarHeight===0,'hidden')
+  await call(box,'setNavigationBar',{visible:true})
+  for (const showReloadButton of ['false', 0, 1, null]) {
+    await rejects('openWebView',{url:url('bad'),showReloadButton},1000,base)
+  }
   log('custom-ok')
   await delay(900)
-  const result = await call(base,'openWebView',{url:url('child'),forResult:true,navigationBar:style})
+  const result = await call(base,'openWebView',{url:url('child'),showReloadButton:false,forResult:true,navigationBar:style})
   check(result.done===true,'forResult after replace')
   await delay(850)
   const cancelled = await call(base,'openWebView',{url:url('cancel'),forResult:true,navHidden:true})
@@ -148,8 +183,8 @@ async function run() {
   log('legacy-ok')
   await delay(900)
   if(new URL(location.href).searchParams.has('manual')){
-    const backResult = await call(base,'openWebView',{url:url('buttons'),forResult:true,
-      navigationBar:{...style,backIconSize:26,backTextSize:17,statusBarColor:'#14354B',statusBarStyle:'auto',title:'点击左侧按钮',backIcon:icon,backText:'放弃',backAction:'custom'}})
+    const backResult = await call(base,'openWebView',{url:url('buttons'),showReloadButton:true,forResult:true,
+      navigationBar:{...style,rightButtons:[{id:'help',icon:'help',color:'#FFFFFF',badge:'dot'},edit],backIconSize:26,backTextSize:17,statusBarColor:'#14354B',statusBarStyle:'auto',title:'编辑订单',backIcon:icon,backText:'放弃',backAction:'custom'}})
     check(backResult.cancelled===true,'custom close')
   }
   await delay(800)

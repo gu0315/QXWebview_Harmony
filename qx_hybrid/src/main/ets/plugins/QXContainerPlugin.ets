@@ -57,6 +57,7 @@ export class QXContainerPlugin extends BasePlugin {
   private last: number = 0;
   private page: number = 0;
 
+  containerInfo?: (canGoBack: boolean) => object;
   private configureNavigation: (fields: object | undefined) => boolean;
 
   constructor(ui: UIContext, configureNavigation: (fields: object | undefined) => boolean) {
@@ -81,6 +82,9 @@ export class QXContainerPlugin extends BasePlugin {
         const result: ContainerResult = { success: true };
         callback.onSuccess(result);
       } else callback.onError(QXBridgeError.invalidParams('导航栏参数无效'));
+    } else if (action === 'getContainerInfo') {
+      if (this.containerInfo) callback.onSuccess(this.containerInfo(this.canGoBack(host)));
+      else callback.onError(QXBridgeError.unsupported());
     } else if (action === 'canGoBack') {
       const back: BackState = { canGoBack: this.canGoBack(host) };
       callback.onSuccess(back);

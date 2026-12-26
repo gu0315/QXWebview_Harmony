@@ -13,6 +13,7 @@
  *   });
  */
 
+import { webview } from '@kit.ArkWeb';
 import { QXHostBridgeDelegate } from '../bridge/HostDelegate';
 import { BridgeCallback } from '../bridge/BridgeTypes';
 
@@ -35,6 +36,18 @@ export interface QXWebPageConfig {
 
 export class QXWebRegistry {
   private static config: QXWebPageConfig = {};
+  private static warmed: boolean = false;
+
+  /** 宿主可在首个原生页面空闲时调用，不预加载业务地址。 */
+  static warmUp(): void {
+    if (QXWebRegistry.warmed) return;
+    try {
+      webview.WebviewController.initializeWebEngine();
+      QXWebRegistry.warmed = true;
+    } catch (_) {
+      // 预热失败仍由 Web 组件按系统默认流程启动。
+    }
+  }
 
   /** 宿主启动时调用一次,登记 QXWebPage 需要的宿主能力。重复调用以最后一次为准。 */
   static configure(config: QXWebPageConfig): void {

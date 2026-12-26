@@ -1,10 +1,10 @@
 # QX Hybrid 三端原生能力接入
 
-Android、iOS、HarmonyOS 共用以下 6 个插件、26 个方法和 5 个事件。旧页面可继续使用原来的 `QXBlePlugin`、`QXLifecyclePlugin` 和宿主方法。无需替换原来的蓝牙监听。
+Android、iOS、HarmonyOS 共用以下 6 个插件、27 个方法和 5 个插件事件。旧页面可继续使用原来的 `QXBlePlugin`、`QXLifecyclePlugin` 和宿主方法。无需替换原来的蓝牙监听。
 
 ## H5 如何判断是否可用
 
-在 `JDBridgeReady` 后调用 `QXBasePlugin.getSDKInfo`。本文覆盖至 `apiLevel: 4`，旧版本只支持相应级别的能力。逐项判断 `actions`，兼容不同版本的宿主。没有 Bridge、未实现 `getSDKInfo` 或没有目标方法时，保留页面原来的流程。不要因为新监听不可用而关闭已有蓝牙连接。
+在 `JDBridgeReady` 后调用 `QXBasePlugin.getSDKInfo`。本文覆盖至 `apiLevel: 5`（0.2.2），旧版本只支持相应级别的能力。逐项判断 `actions`，兼容不同版本的宿主。没有 Bridge、未实现 `getSDKInfo` 或没有目标方法时，保留页面原来的流程。不要因为新监听不可用而关闭已有蓝牙连接。
 
 Android 的 0.1.19 存在不同构建，不能只看版本号判断新能力。内置容器会注册全部插件。只注册部分插件的自定义容器可能返回完整的 SDK 方法清单，实际调用仍可能失败。H5 遇到插件或方法不存在时应继续原有流程。用户拒绝权限时，应尊重用户选择，避免重复申请。
 
@@ -226,7 +226,82 @@ if (actions.includes('replaceWebView')) {
 - 旧 H5 不传 `navigationBar` 时原有布局不变。新配置优先于旧的 `navHidden`、`navTitle`，同一页应避免与旧版 `setNavigationBarStyle` 混用。启用原生导航栏时，H5 不应再画第二条导航栏或重复垫高状态栏。
 - 旧版 `navHidden:false` 页面在 iOS 上由导航栏样式决定状态栏文字颜色，`setStatusBarStyle` 不生效。需要改色时请使用 `navigationBar`。
 - iOS 须由导航控制器直接打开 SDK 页面，嵌在宿主自己的容器里时返回不支持。Android 使用 SDK 自带的 `QXWebViewActivity`。鸿蒙自带的 `QXWebPage` 和示例已透传配置，自定义承载页需把 `options.navigationBar` 与原来的 `pageId` 一起传给新页的 `QXWebView`。
-- 回归页在各端仓库的 `tests/webview-contract.html`。将它和既有的 `JDBridge.js` 放在同一目录，通过本地 HTTP 服务在测试容器打开。加 `?manual=1` 后依次点击左侧「放弃」「完成」，父页显示 `PASS` 表示所有断言通过。
+- 回归页在各端仓库的 `tests/webview-contract.html`。将它和既有的 `JDBridge.js` 放在同一目录，通过本地 HTTP 服务在测试容器打开。加 `?manual=1` 后先点击右侧「编辑」，再依次点击左侧「放弃」「完成」，父页显示 `PASS` 表示所有断言通过。
+
+## 容器信息与右侧按钮（apiLevel 5，0.2.2）
+
+版本 0.2.1 只支持 apiLevel 4。给旧版传未知字段会报 1000。先探测，再决定是否使用右侧按钮。旧页面不需要改动。
+
+```js
+const sdk = await call('QXBasePlugin', 'getSDKInfo').catch(() => null)
+const container = 'QXContainerPlugin'
+const methods = sdk?.actions?.[container] || []
+if (sdk?.apiLevel >= 5 && methods.includes('getContainerInfo') && methods.includes('setNavigationBar')) {
+  const state = await call(container, 'getContainerInfo').catch(() => null)
+  if (state) {
+    const rightButtons = [
+      { id: 'help', icon: 'help', badge: 'dot', color: '#FFFFFF' },
+      { id: 'edit', text: '编辑', badge: '3', color: '#FFFFFF' }
+    ]
+    const onAction = e => console.log('用户点击', e.detail.id)
+    window.addEventListener('qxNavigationAction', onAction)
+    try {
+      await call(container, 'setNavigationBar', {
+        title: '充电桩管理', backgroundColor: '#18654C',
+        titleColor: '#FFFFFF', backColor: '#FFFFFF', rightButtons
+      })
+    } catch (err) {
+      window.removeEventListener('qxNavigationAction', onAction)
+      console.warn('保留 H5 操作区', err)
+    }
+    // SPA 离开该路由时移除 onAction 并发送 {rightButtons: []} 清空按钮。
+  }
+}
+```
+
+### getContainerInfo
+
+无入参，返回当前容器快照。以下六个字段直接位于结果对象。高度为整数逻辑单位（Android dp、iOS pt、鸿蒙 vp）。页面实际避让仍以 `getSafeAreaInsets` 为准。
+
+| 字段 | 含义 |
+|---|---|
+| `navigationBarVisible` | 布尔值，是否显示 SDK 原生导航栏。 |
+| `navigationBarHeight` | 导航栏高度，不含状态栏，隐藏时为 0。 |
+| `statusBarHeight` | 系统状态栏高度，隐藏或尚未取得时可能是 0。 |
+| `immersive` | 当前容器沉浸配置。显示原生导航栏时由 SDK 处理顶部避让。 |
+| `canGoBack` | 当前 WebView 是否有可后退的网页历史。 |
+| `isRootPage` | 宿主直接进入的容器为 true，openWebView 创建的子容器为 false。替换网页不改变容器身份。鸿蒙自定义路由请向子页 QXWebView 传 `isChild: true`，包括无需回传的页面。 |
+
+### rightButtons
+
+`openWebView` 的 `navigationBar` 和 `setNavigationBar` 都接受该字段。传数组整体替换，从左到右最多两个，传空数组清除，省略则保留。参数错时整次修改被拒绝，错误码 1000。点击仅通知当前文档的 `window`，事件名 `qxNavigationAction`，详情为 `{id: string}`，不执行默认跳转。完整跳转后需重新监听。
+
+| 字段 | 规则 |
+|---|---|
+| `id` | 必须唯一。1～32 个英文字母、数字、下划线或短横线。 |
+| `text`、`icon` | 至少提供一项。文字最多 16 个 UTF-16 单元，超出显示宽度省略。图标可用 help、more、refresh、PNG data URL 或 HTTP(S) 地址，图片限制与 backIcon 相同。远程图片未就绪时显示省略号。 |
+| `color` | 文字与内置图标颜色，默认 #191919。自定义图片保留原色。 |
+| `iconSize`、`textSize` | 图标 12～32，默认 20。文字 12～20，默认 16。只接受整数。 |
+| `enabled`、`visible`、`loading` | 布尔值，依次默认为 true、true、false。禁用或加载时不响应点击。 |
+| `badge` | 可选字符串。dot 为红点，也可传 1～2 位数字或带 + 的数字，例如 99+。 |
+
+## 首屏显示与恢复
+
+从 0.2.2（apiLevel 5）起，父页可在打开子页时设置 `showReloadButton`。仅接受布尔值，类型错误返回 1000，不打开页面。省略或传 true 时默认显示原生恢复提示。传 false 时，整个子容器不显示 SDK 的失败、白屏、超时和渲染进程退出提示，包含后续替换的页面，不影响父页和其他容器。系统或服务器自己的错误页仍可能出现。请保留原生返回入口，避免无网络时无路可退。鸿蒙自定义路由需将此字段透传到 `QXWebView`。
+
+```js
+const child = { url: 'https://example.com/orders', navHidden: false }
+const sdkInfo = await call('QXBasePlugin', 'getSDKInfo').catch(() => null)
+if (sdkInfo?.apiLevel >= 5) child.showReloadButton = false
+await call('QXBasePlugin', 'openWebView', child)
+```
+
+页面底部显示透明背景的提示文字和「重新打开」「关闭提示」两个文字按钮。「关闭提示」只收起本次提示。失败页的 JS 可能无法运行。页面正常绘制后可以调用 `notifyFirstRender` 停止本次白屏检测并收起提示，这不会修改下次导航的设置。
+
+- Android 与 iOS 在主文档提交后短时探测可见内容，提前撤下加载层。已有 `notifyFirstRender` 仍然优先。鸿蒙保留 Web 组件直接绘制。未修改缓存、Cookie、证书或用户授权。
+- 对 HTTP(S) 主文档失败、渲染进程退出提供原生提示。白屏检测只取内容是否存在的布尔值，约 8 秒和 10 秒均未发现内容才提示。脚本未响应时约 15 秒提示。纯背景或长期空白的页面可能误判，提示可关闭。不能判断所有视觉白屏，也不替代业务接口的错误处理。
+- 只在用户点击「重新打开」后按文档地址发起新 GET，不重放 POST 或桥指令。网页脚本会重新执行，未保存数据可能丢失。业务仍应保证支付和充电操作幂等。不会因单张图片加载失败而提示重试。
+- 可选预热由宿主在隐私授权、WebView 配置完成后，首个原生页面空闲时调用。Android 调 `QXWebViewActivity.warmUp(context)` 初始化 WebView 提供程序，iOS 调 `QXWebViewController.warmUp()` 预备一个从未加载页面的容器，30 秒未用释放，鸿蒙在 UI 线程调 `QXWebRegistry.warmUp()` 初始化 ArkWeb。预热不访问业务地址。启动直接进入 H5 的宿主无需额外预热。
 
 ## 宿主与测试
 

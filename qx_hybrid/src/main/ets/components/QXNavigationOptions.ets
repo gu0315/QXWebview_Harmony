@@ -26,6 +26,7 @@ function decodeIcon(value: string): image.PixelMap | undefined {
 
 /** 配置按页面保存。校验通过后整体替换，避免无效的增量修改部分样式。 */
 export class QXNavigationOptions {
+  rightButtons: QXRightButton[] = [];
   visible: boolean = true;
   title: string = '';
   titleColor: string = '#191919';
@@ -69,6 +70,7 @@ export class QXNavigationOptions {
     const fields = raw as Record<string, Object>;
     const next = new QXNavigationOptions();
     if (current) {
+      next.rightButtons = current.rightButtons;
       next.visible = current.visible;
       next.title = current.title;
       next.titleColor = current.titleColor;
@@ -86,6 +88,17 @@ export class QXNavigationOptions {
     }
     for (const key of Object.keys(fields)) {
       const value = fields[key];
+      if (key === 'rightButtons') {
+        if (!Array.isArray(value) || value.length > 2) return undefined;
+        const buttons: QXRightButton[] = [];
+        for (let i = 0; i < value.length; i++) {
+          const button = QXRightButton.parse(value[i] as object);
+          if (!button || buttons.some((b: QXRightButton) => b.id === button.id)) return undefined;
+          buttons.push(button);
+        }
+        next.rightButtons = buttons;
+        continue;
+      }
       if ((key === 'visible' || key === 'backVisible') && typeof value === 'boolean') {
         if (key === 'visible') next.visible = value as boolean;
         else next.backVisible = value as boolean;
@@ -125,5 +138,41 @@ export class QXNavigationOptions {
     }
     if (next.backVisible && next.backIcon === 'none' && !next.backText.trim()) return undefined;
     return next;
+  }
+}
+
+export class QXRightButton {
+  id: string = '';
+  icon: string = '';
+  enabled: boolean = true;
+  loading: boolean = false;
+  badge: string = '';
+  style: QXNavigationOptions = new QXNavigationOptions();
+
+  static parse(raw: object): QXRightButton | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const fields = raw as Record<string, Object>;
+    const button = new QXRightButton();
+    const opts: Record<string, Object> = { 'backVisible': false };
+    for (const key of Object.keys(fields)) {
+      const value = fields[key];
+      if (key === 'id' && typeof value === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value)) button.id = value;
+      else if (key === 'enabled' && typeof value === 'boolean') button.enabled = value;
+      else if (key === 'loading' && typeof value === 'boolean') button.loading = value;
+      else if (key === 'badge' && typeof value === 'string' && /^(dot|[0-9]{1,2}[+]?)$/.test(value)) button.badge = value;
+      else if (key === 'text') opts['backText'] = value;
+      else if (key === 'color') opts['backColor'] = value;
+      else if (key === 'textSize') opts['backTextSize'] = value;
+      else if (key === 'iconSize') opts['backIconSize'] = value;
+      else if (key === 'visible') opts['visible'] = value;
+      else if (key === 'icon' && typeof value === 'string' && !['arrow', 'close', 'none'].includes(value)) {
+        button.icon = value;
+        if (!['help', 'more', 'refresh'].includes(value)) opts['backIcon'] = value;
+      } else return undefined;
+    }
+    const style = QXNavigationOptions.parse(opts);
+    if (!button.id || !style || (!button.icon && !style.backText.trim())) return undefined;
+    button.style = style;
+    return button;
   }
 }

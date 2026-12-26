@@ -104,6 +104,12 @@ state 结构:`{eventName, type, nativeType, timestamp, url, isForeground}`
 - 键盘高度从窗口底部算起，单位为 vp，等于 CSS 像素。
 - 选联系人使用系统选择器，无需通讯录权限，取消返回 1002。震动权限 `ohos.permission.VIBRATE` 已在 HAR 声明，编译时合并进宿主，不弹窗。
 
+### apiLevel 5 容器信息与右侧按钮（0.2.2）
+
+父页可在 `openWebView` 传布尔值 `showReloadButton` 控制子页原生恢复提示，默认开启。自定义路由要向子页 `QXWebView` 透传 `showReloadButton: options.showReloadButton ?? true`。关闭时请自行保留可用的原生返回入口。
+
+`QXContainerPlugin.getContainerInfo` 返回当前容器快照。导航栏可选 `rightButtons` 数组，点击派发 `qxNavigationAction` DOM 事件。详见[字段与兼容性示例](QX_Hybrid_API_Level_2.md)。
+
 ### apiLevel 4 页面与导航
 
 `QXContainerPlugin.setNavigationBar` 更新当前原生导航栏，`QXContainerPlugin.replaceWebView` 替换当前网页历史项。两者成功返回 `{success:true}`。`QXBasePlugin.openWebView` 新增可选的 `navigationBar`。左侧按钮设为 `backAction:'custom'` 时派发可取消的 `window` 事件 `qxNavigationBack`。详见[三端字段与调用示例](QX_Hybrid_API_Level_2.md)。

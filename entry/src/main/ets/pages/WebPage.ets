@@ -18,6 +18,8 @@ interface LaunchParams {
   /** openWebView({forResult:true}) 生成的回传 id,原样交给新页的 QXWebView.pageId。 */
   pageId?: string;
   navigationBar?: object;
+  showReloadButton?: boolean;
+  isChild?: boolean;
 }
 
 interface CarItem {
@@ -103,6 +105,8 @@ class DemoHostDelegate implements QXHostDelegate {
       mac: this.session.mac,
       token: this.session.token,
       navigationBar: options.navigationBar,
+      showReloadButton: options.showReloadButton,
+      isChild: true,
       pageId: options.forResult ? options.pageId : undefined
     };
     router.pushUrl({ url: 'pages/WebPage', params: next }).catch(() => {
@@ -262,6 +266,8 @@ class DemoHostBridgeDelegate implements QXHostBridgeDelegate {
 @Component
 struct WebPage {
   private navigationBar?: object;
+  private showReloadButton: boolean = true;
+  private isChild: boolean = false;
   @State targetUrl: string = '';
   @State pageId: string = '';
   private delegate: DemoHostDelegate = new DemoHostDelegate({ url: '', phone: '', vin: '', mac: '', token: '' });
@@ -298,6 +304,8 @@ struct WebPage {
         pageId: toStr(p.pageId)
       };
       this.navigationBar = p.navigationBar;
+      this.showReloadButton = p.showReloadButton ?? true;
+      this.isChild = p.isChild === true;
       this.targetUrl = session.url;
       this.pageId = session.pageId ?? '';
       this.delegate = new DemoHostDelegate(session);
@@ -311,6 +319,8 @@ struct WebPage {
       QXWebView({
         url: this.targetUrl,
         navigationBar: this.navigationBar,
+        showReloadButton: this.showReloadButton,
+        isChild: this.isChild,
         delegate: this.delegate,
         hostBridgeDelegate: this.hostBridgeDelegate,
         pageId: this.pageId.length > 0 ? this.pageId : undefined,
