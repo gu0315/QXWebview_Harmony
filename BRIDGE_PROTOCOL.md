@@ -104,6 +104,10 @@ state 结构:`{eventName, type, nativeType, timestamp, url, isForeground}`
 - 键盘高度从窗口底部算起，单位为 vp，等于 CSS 像素。
 - 选联系人使用系统选择器，无需通讯录权限，取消返回 1002。震动权限 `ohos.permission.VIBRATE` 已在 HAR 声明，编译时合并进宿主，不弹窗。
 
+### apiLevel 4 页面与导航
+
+`QXContainerPlugin.setNavigationBar` 更新当前原生导航栏，`QXContainerPlugin.replaceWebView` 替换当前网页历史项。两者成功返回 `{success:true}`。`QXBasePlugin.openWebView` 新增可选的 `navigationBar`。左侧按钮设为 `backAction:'custom'` 时派发可取消的 `window` 事件 `qxNavigationBack`。详见[三端字段与调用示例](QX_Hybrid_API_Level_2.md)。
+
 ## 3b. 非 BLE 插件的错误信封
 
 `QXBasePlugin` / `QXLifecyclePlugin` / `QXHostBridgePlugin` **成功时回裸结果对象**,

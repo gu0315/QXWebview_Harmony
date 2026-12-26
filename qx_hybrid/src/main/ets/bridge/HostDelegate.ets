@@ -57,6 +57,8 @@ export interface OpenWebViewOptions {
   immersive?: boolean;
   /** 原生导航栏标题。 */
   navTitle?: string;
+  /** 自定义宿主打开新页时原样透传给 QXWebView。 */
+  navigationBar?: object;
   /** iOS 兼容字段(push/present),鸿蒙侧忽略。 */
   presentStyle?: string;
   /** 是否需要等待新页面回传结果。 */

@@ -19,8 +19,10 @@ import { JDBridge } from '../bridge/JDBridge';
 import { BridgeHost, BridgeCallback } from '../bridge/BridgeTypes';
 import { QXHostDelegate, QXHostBridgeDelegate } from '../bridge/HostDelegate';
 import { PageResultCenter } from '../bridge/PageResultCenter';
+import { QXNavigationOptions } from './QXNavigationOptions';
 import { QXWebViewController } from './QXWebViewController';
 import { StorageUtil } from '../utils/StorageUtil';
+import { QXNavigationIcon } from '../utils/NavigationIcon';
 import { SafeAreaHolder } from '../utils/SafeAreaHolder';
 import { QXWebDebug } from '../utils/WebDebug';
 import { QXUIContextHolder } from '../utils/UIContextHolder';
@@ -87,6 +89,12 @@ export struct QXWebView {
    * 本页 closeWithResult 时 SDK 会把数据回给打开方,被返回时自动回 {cancelled:true}。
    */
   pageId?: string;
+  navigationBar?: object;
+  @State private topInset: number = 0;
+  private navigationClick: number = 0;
+  private navigationTimeout: number = -1;
+  private loadingIcon: string = '';
+  @State private bar: QXNavigationOptions | undefined = undefined;
   /**
    * 生命周期控制器。ArkUI 的 onPageShow/onPageHide 只在 @Entry 上触发,嵌套组件收不到,
    * 需承载页面持有一个 QXWebViewController 传进来并在自己的生命周期里转调,
@@ -164,6 +172,7 @@ export struct QXWebView {
     // 注册插件(与 Android QXBridgePluginRegister.registerAllPlugins 对齐)。
     const basePlugin: QXBasePlugin =
       new QXBasePlugin(context, this.storage, this.delegate, this.pageId);
+    basePlugin.navigationVisible = (): boolean => this.bar?.visible === true;
     if (this.scanHandler) {
       basePlugin.setScanHandler(this.scanHandler);
     }
@@ -175,9 +184,20 @@ export struct QXWebView {
     bridge.registerPlugin(this.appStatePlugin);
     this.systemPlugin = new QXSystemPlugin(context, this.getUIContext());
     bridge.registerPlugin(this.systemPlugin);
-    this.containerPlugin = new QXContainerPlugin(this.getUIContext());
+    this.bar = QXNavigationOptions.parse(this.navigationBar);
+    this.containerPlugin = new QXContainerPlugin(this.getUIContext(), (fields: object | undefined): boolean => {
+      const next = QXNavigationOptions.parse(fields, this.bar);
+      if (!next) return false;
+      this.bar = next;
+      this.syncNavigationStatus();
+      this.loadBackIcon();
+      return true;
+    });
+    this.syncNavigationStatus();
+    this.loadBackIcon();
     bridge.registerPlugin(this.containerPlugin);
     this.webController?.setVisibilityHandler((visible: boolean) => {
+      if (!visible) this.navigationClick++;
       this.systemPlugin?.setVisible(visible);
       this.containerPlugin?.setVisible(visible);
     });
@@ -212,11 +232,13 @@ export struct QXWebView {
         // 全屏失败 = 窗口一直不铺到状态栏下 = 避让区会恒为 0,状态栏高度只能走兜底。
         console.error('[QXSafeArea] setWindowLayoutFullScreen 失败(避让区将恒为 0): ' + e?.message);
       });
-      win.setWindowSystemBarProperties({
-        statusBarContentColor: this.statusBarContentColor
-      }).catch((e: BusinessError): void => {
-        console.error('QXWebView setWindowSystemBarProperties failed: ' + e?.message);
-      });
+      if (!this.bar?.visible) {
+        win.setWindowSystemBarProperties({
+          statusBarContentColor: this.statusBarContentColor
+        }).catch((e: BusinessError): void => {
+          console.error('QXWebView setWindowSystemBarProperties failed: ' + e?.message);
+        });
+      }
       // 旋转 / 状态栏显隐等会改变避让区,持续刷新缓存。
       this.avoidAreaListener = (): void => this.cacheSafeArea(win);
       try {
@@ -235,6 +257,7 @@ export struct QXWebView {
       const sysArea: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
       console.info(`[QXSafeArea] 采集到状态栏避让高度 ${sysArea.topRect.height}px`);
       SafeAreaHolder.updateStatusBarHeightPx(sysArea.topRect.height);
+      this.topInset = this.uiContext?.px2vp(sysArea.topRect.height) ?? 0;
       const navArea: window.AvoidArea =
         win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
       SafeAreaHolder.updateNavBarHeightPx(navArea.bottomRect.height);
@@ -264,6 +287,7 @@ export struct QXWebView {
   }
 
   aboutToDisappear(): void {
+    this.navigationClick++;
     this.webController?.setVisibilityHandler(null);
     // 注销安全区监听,避免页面销毁后回调悬挂。
     if (this.immersiveWindow && this.avoidAreaListener) {
@@ -360,19 +384,142 @@ export struct QXWebView {
     return fallback.length > 0 ? fallback : url;
   }
 
+  private onNavigationClick(): void {
+    if (this.bar?.backAction !== 'custom') {
+      this.navigateBack(this.bar?.backAction === 'close');
+      return;
+    }
+    clearTimeout(this.navigationTimeout);
+    const click = ++this.navigationClick;
+    const finish = (proceed: boolean): void => {
+      if (this.navigationClick !== click) return;
+      this.navigationClick++;
+      if (proceed) this.navigateBack(false);
+    };
+    this.navigationTimeout = setTimeout(() => finish(true), 1000);
+    try {
+      this.controller.runJavaScript("window.dispatchEvent(new CustomEvent('qxNavigationBack',{cancelable:true}))")
+        .then((result: string) => finish(result !== 'false')).catch(() => finish(true));
+    } catch (_) {
+      finish(true);
+    }
+  }
+
+  // 网页弹出 alert、confirm 说明仍在处理本次点击，改为等用户操作完再决定是否返回。
+  // 只在使用新版导航栏的页面显示，其他页面保持系统原来的处理。
+  private showPageDialog(message: string, result: JsResult, cancellable: boolean): boolean {
+    if (!this.bar) return false;
+    clearTimeout(this.navigationTimeout);
+    let answered = false;
+    const answer = (confirmed: boolean): void => {
+      if (answered) return;
+      answered = true;
+      if (confirmed) result.handleConfirm();
+      else result.handleCancel();
+    };
+    const confirm: AlertDialogButtonBaseOptions = { value: '确定', action: () => answer(true) };
+    const cancel: AlertDialogButtonBaseOptions = { value: '取消', action: () => answer(false) };
+    if (cancellable) {
+      this.getUIContext().showAlertDialog({ message: message, autoCancel: false, primaryButton: cancel,
+        secondaryButton: confirm, cancel: () => answer(false) });
+    } else {
+      this.getUIContext().showAlertDialog({ message: message, autoCancel: false, confirm: confirm,
+        cancel: () => answer(false) });
+    }
+    return true;
+  }
+
+  private navigateBack(close: boolean): void {
+    if (!close) {
+      try {
+        if (this.controller.accessBackward()) {
+          this.controller.backward();
+          return;
+        }
+      } catch (_) {
+        // Web 未就绪时仍允许关闭承载页。
+      }
+    }
+    this.delegate?.onCloseWebView();
+  }
+
+  // 下载期间先显示默认箭头。完成时只换图标，不影响正在处理的点击。
+  private async loadBackIcon(): Promise<void> {
+    const url = this.bar?.pendingIcon();
+    if (!url || url === this.loadingIcon) return;
+    this.loadingIcon = url;
+    const icon = await QXNavigationIcon.load(url);
+    if (this.loadingIcon === url) this.loadingIcon = '';
+    if (icon && this.bar?.pendingIcon() === url) this.bar.icon = icon;
+  }
+
+  private syncNavigationStatus(): void {
+    if (!this.bar?.visible) {
+      this.containerPlugin?.setNavigationStatus();
+      return;
+    }
+    this.containerPlugin?.setNavigationStatus(this.immersive ? '#00000000' : this.bar.resolvedStatusColor(),
+      this.bar.darkStatusText() ? '#000000' : '#FFFFFF');
+  }
+
+  // 直接读取 @State，按值传参会让同一页面后续的标题和图标停留在初始值。
+  @Builder
+  private navigation() {
+    Stack({ alignContent: Alignment.Start }) {
+      Text(this.bar!.title).fontSize(17).fontWeight(FontWeight.Medium).fontColor(this.bar!.titleColor)
+        .textAlign(TextAlign.Center).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .padding({ left: !this.bar!.backVisible ? 12 : (this.bar!.backText ? 108 : Math.max(48, 20 + this.bar!.backIconSize)),
+          right: !this.bar!.backVisible ? 12 : (this.bar!.backText ? 108 : Math.max(48, 20 + this.bar!.backIconSize)) })
+      Row({ space: 4 }) {
+        if (this.bar!.icon) {
+          Image(this.bar!.icon).width(this.bar!.backIconSize).height(this.bar!.backIconSize)
+            .objectFit(ImageFit.Contain)
+        } else if (this.bar!.backIcon !== 'none') {
+          Image(this.bar!.backIcon === 'close' ? $r('app.media.qx_nav_close') : $r('app.media.qx_nav_arrow'))
+            .width(this.bar!.backIconSize).height(this.bar!.backIconSize).fillColor(this.bar!.backColor)
+        }
+        if (this.bar!.backText) {
+          Text(this.bar!.backText).fontSize(this.bar!.backTextSize).fontColor(this.bar!.backColor)
+            .constraintSize({ maxWidth: this.bar!.backIcon === 'none' ? 88 : 84 - this.bar!.backIconSize }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .height(48).constraintSize({ minWidth: 48, maxWidth: 108 }).padding({ left: 12, right: 8 })
+      .visibility(this.bar!.backVisible ? Visibility.Visible : Visibility.None)
+      .accessibilityText(this.bar!.backText || (this.bar!.backAction === 'close' ? '关闭' : '返回'))
+      .onClick(() => this.onNavigationClick())
+    }
+    .width('100%').height(48).backgroundColor(this.bar!.backgroundColor)
+  }
+
   build() {
+    Column() {
+      if (this.bar?.visible) {
+        if (this.immersive && this.topInset > 0) {
+          Row().height(this.topInset).width('100%').backgroundColor(this.bar!.resolvedStatusColor())
+        }
+        this.navigation()
+      }
+      this.webContent()
+    }.width('100%').height('100%')
+  }
+
+  @Builder
+  private webContent() {
     Web({ src: this.url, controller: this.controller })
       .onLoadIntercept((event: OnLoadInterceptEvent) => {
         return this.handleUrlLoad(event.data.getRequestUrl());
       })
+      .onAlert((event: OnAlertEvent) => this.showPageDialog(event.message, event.result, false))
+      .onConfirm((event: OnConfirmEvent) => this.showPageDialog(event.message, event.result, true))
       .onPageBegin((event: OnPageBeginEvent) => {
         // 新页面开始加载:H5 侧 JDBridge 还没就绪,重新开启 callJS 入队,
         // 收到 _jsInit 后统一补发。对应 Android JDBridgeInstaller.loadUrl -> startQueueRequest。
+        this.navigationClick++;
         this.networkPlugin.onDestroy();
         this.permissionPlugin?.onDestroy();
         this.appStatePlugin?.onDestroy();
         this.systemPlugin?.onDestroy();
-        this.containerPlugin?.onDestroy();
+        this.containerPlugin?.resetDocument();
         this.bluetoothStatePlugin?.onDestroy();
         this.bridge?.startQueueRequest();
         this.lifecyclePlugin.setUrl(event.url);
@@ -393,11 +540,11 @@ export struct QXWebView {
         controller: this.controller
       })
       .width('100%')
-      .height('100%')
+      .layoutWeight(1)
       // 仅开窗口全屏不够:ArkUI 组件默认避让安全区,需显式扩展才能顶到状态栏下。
       .expandSafeArea(
         this.immersive ? [SafeAreaType.SYSTEM] : [],
-        this.immersive ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : []
+        this.immersive ? (this.bar?.visible ? [SafeAreaEdge.BOTTOM] : [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]) : []
       )
   }
 }

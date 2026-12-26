@@ -17,6 +17,7 @@ interface LaunchParams {
   token: string;
   /** openWebView({forResult:true}) 生成的回传 id,原样交给新页的 QXWebView.pageId。 */
   pageId?: string;
+  navigationBar?: object;
 }
 
 interface CarItem {
@@ -101,6 +102,7 @@ class DemoHostDelegate implements QXHostDelegate {
       vin: this.session.vin,
       mac: this.session.mac,
       token: this.session.token,
+      navigationBar: options.navigationBar,
       pageId: options.forResult ? options.pageId : undefined
     };
     router.pushUrl({ url: 'pages/WebPage', params: next }).catch(() => {
@@ -259,6 +261,7 @@ class DemoHostBridgeDelegate implements QXHostBridgeDelegate {
 @Entry
 @Component
 struct WebPage {
+  private navigationBar?: object;
   @State targetUrl: string = '';
   @State pageId: string = '';
   private delegate: DemoHostDelegate = new DemoHostDelegate({ url: '', phone: '', vin: '', mac: '', token: '' });
@@ -294,6 +297,7 @@ struct WebPage {
         token: toStr(p.token),
         pageId: toStr(p.pageId)
       };
+      this.navigationBar = p.navigationBar;
       this.targetUrl = session.url;
       this.pageId = session.pageId ?? '';
       this.delegate = new DemoHostDelegate(session);
@@ -306,6 +310,7 @@ struct WebPage {
     Column() {
       QXWebView({
         url: this.targetUrl,
+        navigationBar: this.navigationBar,
         delegate: this.delegate,
         hostBridgeDelegate: this.hostBridgeDelegate,
         pageId: this.pageId.length > 0 ? this.pageId : undefined,

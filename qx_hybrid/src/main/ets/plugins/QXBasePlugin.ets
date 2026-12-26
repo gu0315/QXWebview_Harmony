@@ -18,6 +18,7 @@ import { BasePlugin } from '../bridge/BridgePlugin';
 import { BridgeCallback, BridgeHost } from '../bridge/BridgeTypes';
 import { QXBridgeError } from '../bridge/QXBridgeError';
 import { PageResultCenter } from '../bridge/PageResultCenter';
+import { QXNavigationOptions } from '../components/QXNavigationOptions';
 import { QXHostDelegate, OpenWebViewOptions, QXNavigationBarStyle,
   parseNavigationBarStyle, navigationBarStyleJsValue } from '../bridge/HostDelegate';
 import { StorageUtil } from '../utils/StorageUtil';
@@ -44,7 +45,8 @@ import { HAR_VERSION } from '../../../../BuildProfile';
  */
 // 2 = 网络状态、权限管理、应用前后台、系统交互和独立蓝牙开关监听。
 // 3 = 屏幕亮度、震动、联系人选择、图片分享和容器能力。
-const QX_API_LEVEL: number = 3;
+// 4 = 可配置原生导航栏与当前历史项替换。
+const QX_API_LEVEL: number = 4;
 
 /** 各插件支持的 action(与各插件 execute 的分支保持同步) */
 const QX_SUPPORTED_ACTIONS: Record<string, string[]> = {
@@ -56,7 +58,7 @@ const QX_SUPPORTED_ACTIONS: Record<string, string[]> = {
     'setScreenBrightness', 'vibrate', 'shareImage', 'chooseContact'
   ],
   'QXContainerPlugin': [
-    'canGoBack', 'setStatusBarStyle', 'hideKeyboard', 'subscribeKeyboardHeight', 'unsubscribeKeyboardHeight'
+    'setNavigationBar', 'replaceWebView', 'canGoBack', 'setStatusBarStyle', 'hideKeyboard', 'subscribeKeyboardHeight', 'unsubscribeKeyboardHeight'
   ],
   'QXBluetoothStatePlugin': ['subscribeBluetoothAdapterState', 'unsubscribeBluetoothAdapterState'],
   'QXBasePlugin': [
@@ -234,6 +236,7 @@ export class QXBasePlugin extends BasePlugin {
    * closeWithResult 时据此把数据回给打开方,对应 Android 的 Intent EXTRA_PAGE_ID。
    */
   private pageId: string | undefined;
+  navigationVisible?: () => boolean;
   /** 由容器注入的扫码/选图实现(集成方可覆盖默认的 Scan Kit / 图库实现)。 */
   private onScanRequest: ((cb: BridgeCallback) => void) | null = null;
   private onChooseImageRequest: ((params: object | undefined, cb: BridgeCallback) => void) | null = null;
@@ -378,7 +381,7 @@ export class QXBasePlugin extends BasePlugin {
       .then((info: DeviceInfoResult) => {
         const immersive: boolean = SafeAreaHolder.isImmersive();
         const result: SafeAreaInsetsResult = {
-          top: immersive ? info.statusBarHeight : 0,
+          top: immersive && !this.navigationVisible?.() ? info.statusBarHeight : 0,
           bottom: immersive ? info.navBarHeight : 0,
           left: 0,
           right: 0,
@@ -839,7 +842,13 @@ export class QXBasePlugin extends BasePlugin {
     const finalUrl: string = UrlUtil.appendQueryParams(rawUrl, this.obj(params, 'query'));
     const forResult: boolean = this.coerceBool(params, 'forResult') ?? false;
     const pageId: string = PageResultCenter.newPageId();
+    const bar = this.obj(params, 'navigationBar');
+    if (params && Object.keys(params).includes('navigationBar') && !QXNavigationOptions.parse(bar)) {
+      callback.onError(QXBridgeError.invalidParams('navigationBar 参数无效'));
+      return;
+    }
     const options: OpenWebViewOptions = {
+      navigationBar: bar,
       url: finalUrl,
       navHidden: this.coerceBool(params, 'navHidden'),
       immersive: this.coerceBool(params, 'immersive'),

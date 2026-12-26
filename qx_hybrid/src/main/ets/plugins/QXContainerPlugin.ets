@@ -4,6 +4,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { BasePlugin } from '../bridge/BridgePlugin';
 import { BridgeCallback, BridgeHost } from '../bridge/BridgeTypes';
 import { QXBridgeError } from '../bridge/QXBridgeError';
+import { validHttpUrl } from '../utils/HttpUrl';
 import { WindowOverride } from '../utils/WindowOverride';
 
 interface KeyboardState {
@@ -31,6 +32,12 @@ const statusBarColor: WindowOverride<string> = new WindowOverride<string>(
     win.setWindowSystemBarProperties({ statusBarContentColor: value })
 );
 
+const statusBackground = new WindowOverride<string>(
+  (win: window.Window): string => win.getWindowSystemBarProperties().statusBarColor ?? '#00000000',
+  (win: window.Window, value: string): Promise<void> =>
+    win.setWindowSystemBarProperties({ statusBarColor: value })
+);
+
 function snapshot(height: number): KeyboardState {
   return { isVisible: height > 0, height: height };
 }
@@ -41,6 +48,8 @@ export class QXContainerPlugin extends BasePlugin {
   private ui: UIContext;
   private visible: boolean = true;
   private color: string | undefined = undefined;
+  private navigationText?: string;
+  private navigationBackground?: string;
   private host: BridgeHost | null = null;
   private win: window.Window | null = null;
   private listener: ((height: number) => void) | null = null;
@@ -48,14 +57,31 @@ export class QXContainerPlugin extends BasePlugin {
   private last: number = 0;
   private page: number = 0;
 
-  constructor(ui: UIContext) {
+  private configureNavigation: (fields: object | undefined) => boolean;
+
+  constructor(ui: UIContext, configureNavigation: (fields: object | undefined) => boolean) {
     super();
     this.ui = ui;
+    this.configureNavigation = configureNavigation;
   }
 
   execute(host: BridgeHost, action: string | undefined, params: object | undefined,
     callback: BridgeCallback): boolean {
-    if (action === 'canGoBack') {
+    if (action === 'replaceWebView') {
+      const url = this.str(params, 'url');
+      if (!validHttpUrl(url)) {
+        callback.onError(QXBridgeError.invalidParams('url 无效'));
+        return true;
+      }
+      const result: ContainerResult = { success: true };
+      callback.onSuccess(result);
+      host.runJavaScript('window.location.replace(' + JSON.stringify(url) + ')');
+    } else if (action === 'setNavigationBar') {
+      if (this.configureNavigation(params)) {
+        const result: ContainerResult = { success: true };
+        callback.onSuccess(result);
+      } else callback.onError(QXBridgeError.invalidParams('导航栏参数无效'));
+    } else if (action === 'canGoBack') {
       const back: BackState = { canGoBack: this.canGoBack(host) };
       callback.onSuccess(back);
     } else if (action === 'setStatusBarStyle') {
@@ -100,7 +126,20 @@ export class QXContainerPlugin extends BasePlugin {
   }
 
   private updateStatusBar(): Promise<void> {
-    return statusBarColor.update(this.ui.getWindowName() ?? '', this, this.visible ? this.color : undefined);
+    const text = this.color ?? this.navigationText;
+    return statusBarColor.update(this.ui.getWindowName() ?? '', this, this.visible ? text : undefined);
+  }
+
+  setNavigationStatus(background?: string, text?: string): void {
+    if (background === this.navigationBackground && text === this.navigationText) return;
+    this.navigationBackground = background;
+    this.navigationText = text;
+    this.updateNavigationStatus();
+  }
+
+  private updateNavigationStatus(): void {
+    this.updateStatusBar();
+    statusBackground.update(this.ui.getWindowName() ?? '', this, this.visible ? this.navigationBackground : undefined);
   }
 
   private async hideKeyboard(callback: BridgeCallback): Promise<void> {
@@ -158,7 +197,8 @@ export class QXContainerPlugin extends BasePlugin {
 
   setVisible(visible: boolean): void {
     this.visible = visible;
-    if (this.color) this.updateStatusBar();
+    if (this.navigationText) this.updateNavigationStatus();
+    else if (this.color) this.updateStatusBar();
     this.notify();
   }
 
@@ -177,6 +217,12 @@ export class QXContainerPlugin extends BasePlugin {
   }
 
   onDestroy(): void {
+    this.setNavigationStatus();
+    this.resetDocument();
+  }
+
+  // 完整跳转只清理旧文档的临时样式和键盘监听，保留容器导航配置。
+  resetDocument(): void {
     this.page++;
     this.stop();
     if (this.color) {

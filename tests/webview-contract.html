@@ -1,0 +1,161 @@
+<!doctype html><html lang="zh"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QX 容器回归</title><style>body{font:16px/1.6 -apple-system,sans-serif;margin:24px;color:#183832;background:#f6f8f7}
+h2{font-size:20px;margin:12px 0}pre{font-size:14px;padding:14px;background:white;border:1px solid #dde5e1;border-radius:8px;white-space:pre-wrap}</style>
+<script src="JDBridge.js"></script><h2>WebView · QX Hybrid</h2><pre id="out"></pre>
+<script>
+let platform=''
+const stage = new URL(location.href).searchParams.get('stage') || 'main'
+const base = 'QXBasePlugin', box = 'QXContainerPlugin'
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+const url = step => location.origin + location.pathname + '?stage=' + step
+function log(line) {
+  const labels={'tap-custom':'1. Custom button ready',intercepted:'2. Click handled by H5'}
+  document.getElementById('out').textContent += (labels[line]||line) + '\n'
+  console.log('[QXCheck]', stage, line)
+  if (location.hostname==='127.0.0.1') fetch('/report?os=' + platform + '&stage=' + stage + '&result=' + encodeURIComponent(line)).catch(()=>{})
+}
+function check(value, label) { if (!value) throw Error(label) }
+function call(plugin, action, params = {}) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error(action + ' timeout')), params.url?.endsWith('stage=buttons') ? 180000 : 24000)
+    JDBridge.callNative(plugin, {action, params,
+      success(x){ clearTimeout(timer); resolve(x) },
+      error(e){ clearTimeout(timer); try { e=JSON.parse(e) } catch (_) {} reject(e) }
+    })
+  })
+}
+async function rejects(action, params, code, plugin=box) {
+  let got
+  try { await call(plugin, action, params) } catch (e) { got=e.code }
+  check(got===code, action+' error '+got+' expected '+code)
+}
+function makeIcon(){
+  const canvas=document.createElement('canvas')
+  canvas.width=canvas.height=48
+  const ctx=canvas.getContext('2d')
+  ctx.strokeStyle='#FFE083'
+  ctx.lineWidth=5
+  ctx.lineCap='round'
+  ctx.beginPath()
+  ctx.moveTo(23,9)
+  ctx.lineTo(8,24)
+  ctx.lineTo(23,39)
+  ctx.moveTo(8,24)
+  ctx.lineTo(40,24)
+  ctx.stroke()
+  return canvas.toDataURL('image/png')
+}
+async function run() {
+  await delay(400)
+  const info=await call(base,'getSDKInfo')
+  platform=info.platform
+  check(info.apiLevel>=4 && info.actions[box].includes('replaceWebView'),'API Level 4')
+  if(stage==='buttons'){
+    window.addEventListener('qxNavigationBack', async event=>{
+      event.preventDefault()
+      log('intercepted')
+      await delay(350)
+      await call(box,'setNavigationBar',{title:'再次点击关闭',statusBarColor:'follow',backgroundColor:'#2D4055',backIconSize:18,backTextSize:15,backText:'完成',backIcon:'close',backAction:'close'})
+    })
+    log('tap-custom')
+    return
+  }
+  check(info.actions.QXBlePlugin.includes('getBluetoothDevices'), 'legacy BLE')
+  check(info.actions[box].includes('setNavigationBar'), 'missing setNavigationBar')
+  if(stage==='cancel'){
+    await delay(900)
+    await call(base,'closeWebView')
+    return
+  }
+  const permission=()=>call('QXBlePlugin','checkBluetoothPermission')
+  let before
+  if(stage==='main') {
+    before=await permission()
+    check(before.code===0,'legacy BLE permission')
+    const old=await call(base,'openWebView',{url:url('old'),forResult:true,navHidden:true})
+    check(old.orderId==='old-1','legacy result')
+    await delay(900)
+  }
+  if(stage==='old'){
+    await delay(550)
+    await call(base,'closeWithResult',{data:{orderId:'old-1'}})
+    return
+  }
+  const style={visible:true,title:'订单详情',backgroundColor:'#18654C',titleColor:'#FFFFFF',
+    backText:'返回',backIcon:'arrow',backIconSize:22,backTextSize:16,backColor:'#FFFFFF'}
+  check((await call(box,'setNavigationBar',style)).success===true,'show')
+  await rejects('setNavigationBar',{backgroundColor:'blue'},1000)
+  check((await call(box,'setNavigationBar',{title:'订单已更新'})).success===true,'title')
+  await delay(420)
+  const safe=await call(base,'getSafeAreaInsets')
+  check(safe.top===0,'unexpected safe area '+safe.top)
+  log('nav-ok')
+  if(stage==='replaced'){
+    check(!(await call(box,'canGoBack')).canGoBack,'replace kept old history')
+    log('replace-ok')
+    await call(base,'closeWithResult',{data:{done:true}})
+    return
+  }
+  if(stage==='child'){
+    await rejects('replaceWebView',{url:'javascript:void(0)'},1000)
+    await call(box,'replaceWebView',{url:url('replaced')})
+    return
+  }
+  await rejects('setNavigationBar',{backIcon:'none',backText:''},1000)
+  await rejects('setNavigationBar',{visible:1},1000)
+  await rejects('setNavigationBar',{backAction:'invalid'},1000)
+  await rejects('setNavigationBar',{backIcon:'data:image/png;base64,iVBORw0KGgo='},1000)
+  await rejects('openWebView',{url:url('bad'),navigationBar:{titleColor:'#123'}},1000,base)
+  for (const patch of [{backIconSize:11},{backIconSize:33},{backIconSize:'20'},{backIconSize:true},
+    {backTextSize:12.5},{backTextSize:21},{backTextSize:null}]) {
+    await rejects('setNavigationBar',{...patch,title:'无效修改'},1000)
+  }
+  await rejects('openWebView',{url:url('bad'),navigationBar:{backIconSize:0}},1000,base)
+  for(const backIcon of ['/icon.png','file:///icon.png','https://user:pw@example.com/icon.png','https://example.com/a b.png']){
+    await rejects('setNavigationBar',{backIcon,title:'无效修改'},1000)
+  }
+  // 图片下载失败时显示默认箭头，方法仍返回成功。
+  check((await call(box,'setNavigationBar',{backIcon:location.origin+'/missing-icon.png'})).success===true,'remote icon')
+  for(const patch of [{statusBarColor:'#abc'},{statusBarColor:0},{statusBarStyle:'default'},{statusBarStyle:true}]){
+    await rejects('setNavigationBar',{...patch,backgroundColor:'#FF0000'},1000)
+  }
+  async function show(params,label) {
+    check((await call(box,'setNavigationBar',params)).success===true,label)
+    await delay(550)
+    log(label)
+    if(new URL(location.href).searchParams.has('manual')) await delay(2200)
+  }
+  await show({title:'订单详情',statusBarColor:'follow',statusBarStyle:'auto'},'green')
+  await show({backIconSize:32,backTextSize:12,statusBarColor:'#FFFFFF'},'separate')
+  await show({statusBarColor:'follow',backgroundColor:'#F3F6FA',backColor:'#191919',titleColor:'#191919',
+    backIconSize:12,backTextSize:20},'light')
+  check((await call(box,'setStatusBarStyle',{style:'dark'})).success===true,'manual override')
+  await show({...style,statusBarStyle:'light'},'override')
+  check((await call(box,'setStatusBarStyle',{style:'default'})).success===true,'reset override')
+  await show({statusBarStyle:'auto'},'auto')
+  const icon=makeIcon()
+  for(const patch of [{backVisible:false},{backVisible:true,backIcon:'none',backText:'取消'},
+    {backIcon:icon,backIconSize:12,backTextSize:20,backAction:'custom'},{backIconSize:32,backTextSize:12},{visible:false},{...style,backAction:'back'}]){
+    check((await call(box,'setNavigationBar',patch)).success===true,'patch '+Object.keys(patch))
+  }
+  log('custom-ok')
+  await delay(900)
+  const result = await call(base,'openWebView',{url:url('child'),forResult:true,navigationBar:style})
+  check(result.done===true,'forResult after replace')
+  await delay(850)
+  const cancelled = await call(base,'openWebView',{url:url('cancel'),forResult:true,navHidden:true})
+  check(cancelled.cancelled===true,'legacy cancellation')
+  log('legacy-ok')
+  await delay(900)
+  if(new URL(location.href).searchParams.has('manual')){
+    const backResult = await call(base,'openWebView',{url:url('buttons'),forResult:true,
+      navigationBar:{...style,backIconSize:26,backTextSize:17,statusBarColor:'#14354B',statusBarStyle:'auto',title:'点击左侧按钮',backIcon:icon,backText:'放弃',backAction:'custom'}})
+    check(backResult.cancelled===true,'custom close')
+  }
+  await delay(800)
+  const after=await permission()
+  check(after.code===0 && before.data?.isAuthorized===after.data?.isAuthorized,'legacy BLE mismatch')
+  log('PASS')
+}
+run().catch(e=>log('FAIL '+(e.message||JSON.stringify(e))))
+</script></html>

@@ -28,6 +28,7 @@ interface QXWebPageParams {
   url: string;
   /** forResult 打开时的回传 id;原样透传给 QXWebView.pageId。 */
   pageId?: string;
+  navigationBar?: object;
 }
 
 /**
@@ -47,6 +48,7 @@ class DefaultHostDelegate implements QXHostDelegate {
   onOpenWebView(options: OpenWebViewOptions): void {
     const params: QXWebPageParams = {
       url: options.url,
+      navigationBar: options.navigationBar,
       pageId: options.forResult ? options.pageId : undefined
     };
     router.pushNamedRoute({ name: QX_WEB_PAGE_ROUTE_NAME, params }).catch(() => {
@@ -68,6 +70,7 @@ class DefaultHostDelegate implements QXHostDelegate {
 @Entry({ routeName: 'QXWebPage' })
 @Component
 export struct QXWebPage {
+  private navigationBar?: object;
   @State private targetUrl: string = '';
   @State private pageId: string = '';
   private delegate: QXHostDelegate = new DefaultHostDelegate();
@@ -77,6 +80,7 @@ export struct QXWebPage {
   aboutToAppear(): void {
     const p: QXWebPageParams = router.getParams() as QXWebPageParams;
     if (p) {
+      this.navigationBar = p.navigationBar;
       this.targetUrl = p.url ?? '';
       this.pageId = p.pageId ?? '';
     }
@@ -101,6 +105,7 @@ export struct QXWebPage {
     Column() {
       QXWebView({
         url: this.targetUrl,
+        navigationBar: this.navigationBar,
         delegate: this.delegate,
         hostBridgeDelegate: this.hostBridgeDelegate,
         scanHandler: QXWebRegistry.getConfig().scanHandler,

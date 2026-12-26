@@ -1,10 +1,10 @@
 # QX Hybrid 三端原生能力接入
 
-Android、iOS、HarmonyOS 共用以下 6 个插件、24 个方法和 4 个事件。旧页面可继续使用原来的 `QXBlePlugin`、`QXLifecyclePlugin` 和宿主方法。无需替换原来的蓝牙监听。
+Android、iOS、HarmonyOS 共用以下 6 个插件、26 个方法和 5 个事件。旧页面可继续使用原来的 `QXBlePlugin`、`QXLifecyclePlugin` 和宿主方法。无需替换原来的蓝牙监听。
 
 ## H5 如何判断是否可用
 
-在 `JDBridgeReady` 后调用 `QXBasePlugin.getSDKInfo`。新 SDK 返回 `apiLevel: 3`，标有「apiLevel 3」的能力在 `apiLevel: 2` 的版本中不可用。逐项判断 `actions`，兼容不同版本的宿主。没有 Bridge、未实现 `getSDKInfo` 或没有目标方法时，保留页面原来的流程。不要因为新监听不可用而关闭已有蓝牙连接。
+在 `JDBridgeReady` 后调用 `QXBasePlugin.getSDKInfo`。本文覆盖至 `apiLevel: 4`，旧版本只支持相应级别的能力。逐项判断 `actions`，兼容不同版本的宿主。没有 Bridge、未实现 `getSDKInfo` 或没有目标方法时，保留页面原来的流程。不要因为新监听不可用而关闭已有蓝牙连接。
 
 Android 的 0.1.19 存在不同构建，不能只看版本号判断新能力。内置容器会注册全部插件。只注册部分插件的自定义容器可能返回完整的 SDK 方法清单，实际调用仍可能失败。H5 遇到插件或方法不存在时应继续原有流程。用户拒绝权限时，应尊重用户选择，避免重复申请。
 
@@ -126,6 +126,107 @@ const updated = await call('QXPermissionPlugin', 'requestPermission', params)
 | `subscribeKeyboardHeight` / `unsubscribeKeyboardHeight` | 无 | 订阅返回 `{subscribed:true, state:快照}`，取消返回 `{subscribed:false}`。事件为 `onKeyboardHeightChange`。 |
 
 键盘快照为 `{isVisible:boolean, height:number}`。`height` 是键盘顶端到窗口底部的高度，单位为 CSS 像素，已包含底部安全区，收起时为 0。键盘弹出时系统可能已经压缩了网页高度，H5 应结合 `window.innerHeight` 判断还需要避让多少，避免重复垫高。
+
+## 页面替换和原生导航栏（apiLevel 4）
+
+这两项新增方法都属于 `QXContainerPlugin`。先在 `getSDKInfo().actions.QXContainerPlugin` 逐项检查是否支持。已发布的 0.2.0 使用 apiLevel 3。下文复用文档开头的 `call`，应在 `JDBridgeReady` 后调用。
+
+| 入口 | 行为 |
+|---|---|
+| `QXBasePlugin.openWebView({url, navigationBar, forResult})` | 从首屏配置新页。只有显式传入 `navigationBar` 才启用新版导航。原有返回结构和取消语义不变。 |
+| `QXContainerPlugin.setNavigationBar(fields)` | 更新当前页，第一次使用默认配置，以后只更新传入字段。成功返回 `{success:true}`。 |
+| `QXContainerPlugin.replaceWebView({url})` | 在当前 WebView 里替换当前历史项，保留更早的历史、当前导航配置及父页等待的结果。返回 `{success:true}` 表示已发起跳转。网页加载情况由目标页确认。 |
+
+### 打开带导航栏的页面
+
+```js
+const info = await call('QXBasePlugin', 'getSDKInfo').catch(() => null)
+const actions = info?.actions?.QXContainerPlugin || []
+const options = {
+  url: new URL('/#/pages/orderDetail/index?orderId=123', location.href).href,
+  forResult: true
+}
+if (actions.includes('setNavigationBar')) {
+  options.navigationBar = {
+    visible: true, title: '订单详情', titleColor: '#FFFFFF',
+    backgroundColor: '#18654C',
+    backVisible: true, backIcon: 'arrow', backText: '返回',
+    backColor: '#FFFFFF', backAction: 'back'
+  }
+}
+// 仅在原有 SDK 支持 openWebView 的宿主调用。等待子页回传，勿设置短超时。
+const result = await call('QXBasePlugin', 'openWebView', options)
+if (result?.cancelled !== true) console.log('子页已回传')
+```
+
+`navigationBar` 和 `setNavigationBar` 共享以下字段。对象不能为空。未知字段、类型错误和无效图片走错误码 1000，不部分应用修改。新方法错误回调沿用 `{code,message,success:false}`。
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `visible` | `true` | 显隐整条导航栏。仅在启用新配置时使用此默认值。 |
+| `title` | 空字符串 | 居中显示，最多 128 个 UTF-16 单元。长标题截断。 |
+| `titleColor` / `backgroundColor` | `#191919` / `#FFFFFF` | 只接受 `#RRGGBB`。 |
+| `statusBarColor` | `follow` | 导航栏显示时状态栏区域的背景色。`follow` 跟随 `backgroundColor`，也可传 `#RRGGBB`。 |
+| `statusBarStyle` | `auto` | 状态栏文字颜色。`auto` 按状态栏背景自动选深色或浅色，`dark` 为深色文字，`light` 为浅色文字。调用过 `setStatusBarStyle` 时以它为准，传 `default` 恢复。 |
+| `backVisible` | `true` | 控制左侧按钮显隐。若隐藏，请确保 H5 有可用的退出入口。 |
+| `backIcon` | `arrow` | `arrow`、`close`、`none`、`data:image/png;base64,...` 或 HTTP(S) 图片绝对地址。base64 图片解码后不超过 16 KiB，宽高各不超过 128 像素。图片等比缩放并保留原色，地址的要求见表格下方。 |
+| `backIconSize` | `20` | 图标边长，12 到 32 的整数。单位为 dp、pt、vp。 |
+| `backText` | 空字符串 | 最多 16 个 UTF-16 单元。留空只显示图标。仅用文字时传 `backIcon:'none'` 和非空文字。 |
+| `backTextSize` | `16` | 文字字号，12 到 20 的整数。 |
+| `backColor` | `#191919` | `#RRGGBB`，用于文字和内置图标。 |
+| `backAction` | `back` | `back` 有历史先后退，到根页关闭。`close` 直接关闭当前容器。`custom` 先发出可取消的按钮事件。换图标不改变动作。 |
+
+`backIcon` 使用图片地址时：
+
+- 支持 PNG 和 JPG，不支持 SVG、GIF、WebP。文件不超过 512 KiB，宽高各不超过 1024 像素，地址不超过 2048 个字符且不带用户名、密码。建议使用 HTTPS，HTTP 地址受宿主的系统网络设置限制。
+- 下载完成前显示默认箭头，颜色为 `backColor`。地址格式不对返回 1000。下载失败、15 秒左右未完成或图片不符合要求时继续显示箭头，方法仍返回成功。
+- 下载时不携带网页的 Cookie 和登录信息，图片需能直接访问。
+- 同一地址在 App 运行期间只下载一次。更换图片时请同时更换地址，例如加上版本号 `?v=2`。
+- 固定不变的图标建议用 base64，打开页面时不会先显示箭头。
+
+### 在子页更新标题、拦截本次点击
+
+```js
+// 仅在支持 setNavigationBar 的子页执行
+await call('QXContainerPlugin', 'setNavigationBar', { title: '编辑订单' })
+function confirmLeave(event) {
+  // 先同步取消，之后可以用自己的异步确认框
+  event.preventDefault()
+  if (window.confirm('放弃未保存的内容？')) {
+    call('QXBasePlugin', 'closeWebView').catch(console.error)
+  }
+}
+window.addEventListener('qxNavigationBack', confirmLeave)
+await call('QXContainerPlugin', 'setNavigationBar', {
+  backAction: 'custom', backText: '放弃', backIcon: 'arrow'
+})
+// SPA 路由退出时移除监听并将 backAction 恢复为 back
+// window.removeEventListener('qxNavigationBack', confirmLeave)
+```
+
+只有点原生左侧按钮才会触发 `window` 上的 `qxNavigationBack`。未调用 `preventDefault()` 时沿用普通返回。若原生端 1 秒内收不到 JS 执行结果也会回退到普通返回。请在异步处理之前取消默认动作。
+
+- 可以在监听里直接使用 `window.confirm`、`alert`。弹窗显示期间不计时，页面会等用户操作完。`prompt` 在鸿蒙上不显示输入框，请改用 H5 自己的弹窗。
+- 鸿蒙只在启用了新版导航栏的页面显示 `confirm`、`alert`。其他页面与旧版相同，不显示弹窗，`confirm` 直接返回 `false`。
+- 此事件不接管系统返回键和侧滑。iOS 在 `back`、`close` 时支持侧滑返回，侧滑会直接关闭当前容器。`custom` 或隐藏左侧按钮时停用侧滑，避免绕过确认。Android、鸿蒙的系统返回仍按原来的规则执行，重要表单应另行保存草稿。
+
+### 替换当前网页
+
+```js
+const next = new URL('/#/pages/orderList/index', location.href).href
+if (actions.includes('replaceWebView')) {
+  await call('QXContainerPlugin', 'replaceWebView', { url: next })
+} else {
+  window.location.replace(next)
+}
+```
+
+- 传入不带用户名、密码的 HTTP(S) 绝对地址。查询参数和 hash 直接写入地址，可以包含中文和 `{`、`|` 等字符，空格、换行和反斜杠需先编码。拒绝 `javascript:`、`file:` 等地址。
+- A 打开 B 等待结果，B 替换为 C。C 仍可用 `closeWithResult({data})` 将结果回传给 A。直接关闭时 A 收到 `{cancelled:true}`。整页替换会重建网页，目标页若使用自定义按钮需重新绑定监听。
+- 旧 H5 不传 `navigationBar` 时原有布局不变。新配置优先于旧的 `navHidden`、`navTitle`，同一页应避免与旧版 `setNavigationBarStyle` 混用。启用原生导航栏时，H5 不应再画第二条导航栏或重复垫高状态栏。
+- 旧版 `navHidden:false` 页面在 iOS 上由导航栏样式决定状态栏文字颜色，`setStatusBarStyle` 不生效。需要改色时请使用 `navigationBar`。
+- iOS 须由导航控制器直接打开 SDK 页面，嵌在宿主自己的容器里时返回不支持。Android 使用 SDK 自带的 `QXWebViewActivity`。鸿蒙自带的 `QXWebPage` 和示例已透传配置，自定义承载页需把 `options.navigationBar` 与原来的 `pageId` 一起传给新页的 `QXWebView`。
+- 回归页在各端仓库的 `tests/webview-contract.html`。将它和既有的 `JDBridge.js` 放在同一目录，通过本地 HTTP 服务在测试容器打开。加 `?manual=1` 后依次点击左侧「放弃」「完成」，父页显示 `PASS` 表示所有断言通过。
 
 ## 宿主与测试
 
